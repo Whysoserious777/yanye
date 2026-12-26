@@ -18,9 +18,13 @@
 | POST /jobs/{id}/authorize-models | 当前任务需要的配置版本及临时密钥 → 授权状态，不回显凭据 |
 | PUT /agent-bindings/{role} | profile_id 或 null → 生效配置来源 |
 | GET、POST /projects；PUT /projects/{id}/papers/{paper_id} | 课题信息或关联 → 课题、论文关联 |
+| GET /projects/{id}/papers、/papers/{id}/versions | 课题或论文编号 → 归属校验后的论文或版本列表 |
+| PATCH /papers/{id} | 补录题名、作者、年份、DOI 等 → 更新后的题录，标识冲突返回 409 |
 | POST /projects/{id}/materials；PATCH /materials/{id} | 文本或 multipart 文件、说明、表头和单位 → 材料版本与预览 |
 | POST /materials/{id}/parse | revision、mode（local 或 mineru）、外传时必传单次 approval_id → 解析结果或 operation_id |
 | GET /operations/{id} | 校验归属后返回短操作状态、结果引用或脱敏失败原因 |
+| POST /operations/{id}/cancel、/operations/{id}/authorize-models | 取消仅解绑本操作，重新授权需匹配原输入和模型版本，已取消操作不可恢复 |
+| POST /versions/{id}/translate-chapter | section_id、target_language、approval_ids → 章节译文或短操作编号，仅处理指定章节 |
 | POST /search、/search/screen | 模式、查询、来源、年份、排序或选定结果 → 实际条件、题录、逐源状态、筛选依据 |
 | GET、POST /papers；POST /papers/{id}/versions、/papers/{id}/fetch | 题录、本地 PDF 或已验证来源编号 → 收藏及文件状态 |
 | GET /versions/{id}/file；GET /evidence/{id} | 文件版本或证据编号 → PDF 字节流或页码、原文区间 |
@@ -28,6 +32,8 @@
 | POST /library/search；GET /translations/{id}/pdf | 查询和选定范围 → 已建索引片段；译文编号 → 纯译文 PDF |
 | POST /projects/{id}/ideas；GET /analyses/{id}、/ideas/{id} | 选择来源与研究问题 → 候选方向；查询结果及证据 |
 | POST /projects/{id}/manuscripts；POST /manuscripts/{id}/outline、/manuscripts/{id}/outline/confirm | 类型、语言、材料或大纲版本 → 文稿及大纲状态 |
+| POST /manuscripts/{id}/chapters/{chapter_id}/regenerate | lock_version、确认记录 → 预览编号和差异或短操作编号，生成期间遵守整稿锁 |
+| POST /manuscripts/{id}/chapters/{chapter_id}/apply | preview_id、lock_version、确认记录 → 事务内备份并替换该章和引用，冲突保留预览并返回 409 |
 | GET、PATCH /manuscripts/{id}；POST /manuscripts/{id}/citations/suggest | 带 If-Match 的文档变更或选句与范围 → 最新版本或证据建议 |
 | GET、POST /manuscripts/{id}/revisions；POST /revisions/{id}/restore | 命名快照或确认编号 → 历史列表或恢复后的新版本 |
 | POST /manuscripts/{id}/export | revision_id 或草稿版本、format、style → 下载流 |
@@ -65,7 +71,7 @@
 ## 4 状态与写入补充
 
 - waiting 返回 wait_reason。parse_ready_pending 在解析结束后自动入队，user_confirmation 由用户继续。取消后均不得唤醒。中断任务 retry 需确认结果可能丢失和重复计费风险，重复提交同一次重试不得重复入队。
-- 对比部分成功返回 partial_success、成功篇数及失败版本列表。允许对此状态或 failed 提交 retry，指定非空失败版本子集。全部失败记 failed。仅重跑选中失败项，成功达到两篇才重新汇总，汇总自身失败可单独重试。沿用费用预览与确认。
+- 对比部分成功返回 partial_success、成功篇数及失败版本列表。允许对此状态或 failed 提交 retry，单篇补跑传 scope=papers 和非空失败版本子集。全部失败记 failed。仅重跑选中失败项，成功达到两篇才重新汇总，汇总自身失败且至少两篇成功时可传 scope=summary 单独重试，禁止传版本列表，保留已有单篇结果。沿用费用预览与确认。
 - 文稿读取返回 is_generating 和关联任务编号。占用期间修改、恢复或并行生成返回 409 MANUSCRIPT_GENERATING。排队后若实际开工时版本已变化，转等待重新确认，不覆盖新内容。
 - 修改配额仅限管理员，版本不符返回 409。降额后保留已存文件和运行任务，新写入及调度按新值判断。
 

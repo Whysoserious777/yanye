@@ -1,0 +1,459 @@
+<script setup lang="ts">
+import { ref, computed, onMounted, onBeforeUnmount, watch } from "vue"
+import { useRoute, useRouter } from "vue-router"
+import {
+  BookOpen,
+  LibraryBig,
+  Clock3,
+  Folder,
+  FolderPlus,
+  Plus,
+  FileClock,
+  HardDrive,
+  LogOut,
+  PanelLeft,
+  ChevronRight,
+  FilePlus2,
+  Upload,
+  Search,
+  ArrowDownWideNarrow,
+  Ellipsis,
+  FileText,
+  History,
+  PenLine,
+  Link2,
+  ChevronLeft,
+  ChevronDown,
+  Files,
+} from "lucide-vue-next"
+import { ElMessage } from "element-plus"
+import { useLibrary, api, mb, type Paper } from "../app/data"
+import { initDemo } from "../app/demo"
+import Reader from "./Reader.vue"
+import Editor from "./Editor.vue"
+import Sample from "../shared/Sample.vue"
+const route = useRoute(),
+  router = useRouter(),
+  db = useLibrary()
+const active = ref(String(route.params.id || ""))
+const query = ref(""),
+  sort = ref("new"),
+  menu = ref(""),
+  mode = ref(""),
+  focus = ref<Paper>(),
+  reader = ref<{ paper: Paper; version: string }>()
+const toggle = ref(false),
+  page = ref(1),
+  shelf = ref(true),
+  input = ref<HTMLInputElement>()
+const project = computed(() => db.projects.find((x) => x.id === active.value))
+const nav = computed(() => [
+  { id: "", name: "全部论文", icon: LibraryBig, count: db.papers.length },
+  { id: "recent", name: "最近阅读", icon: Clock3, count: recent.value.length },
+  {
+    id: "missing",
+    name: "待补全文",
+    icon: FileClock,
+    count: db.papers.filter((x) => !x.current_version_id).length,
+  },
+])
+const heading = computed(
+  () =>
+    nav.value.find((n) => n.id === active.value)?.name ||
+    project.value?.title ||
+    "课题",
+)
+const recent = computed(() =>
+  db.recent
+    .map((id) => db.papers.find((x) => x.id === id && x.current_version_id))
+    .filter((x): x is Paper => !!x),
+)
+const filtered = computed(() => {
+  const text = query.value.toLowerCase()
+  const items = (active.value === "recent" ? recent.value : db.papers).filter(
+    (x) => {
+      if (active.value === "missing" && x.current_version_id) return false
+      if (
+        active.value &&
+        !["recent", "missing"].includes(active.value) &&
+        !x.project_ids.includes(active.value)
+      )
+        return false
+      return [x.title, x.authors, x.doi, x.year].some((v) =>
+        String(v || "")
+          .toLowerCase()
+          .includes(text),
+      )
+    },
+  )
+  if (sort.value === "year") items.sort((a, b) => (b.year || 0) - (a.year || 0))
+  else if (sort.value === "title")
+    items.sort((a, b) => a.title.localeCompare(b.title, "zh"))
+  else if (active.value !== "recent")
+    items.sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at))
+  return items
+})
+const rows = computed(() =>
+  filtered.value.slice((page.value - 1) * 10, page.value * 10),
+)
+watch([active, query, sort], () => (page.value = 1))
+watch(
+  () => route.params.id,
+  (id) => {
+    if (!db.demo) active.value = String(id || "")
+  },
+)
+function select(id: string) {
+  active.value = id
+  query.value = ""
+  menu.value = ""
+  if (innerWidth <= 800) toggle.value = false
+  if (!db.demo)
+    router
+      .push(
+        id && !["missing", "recent"].includes(id)
+          ? "/projects/" + id
+          : "/library",
+      )
+      .then(() => {
+        active.value = id
+      })
+}
+function edit(action: string, x?: Paper) {
+  focus.value = x
+  menu.value = ""
+  mode.value = action
+}
+function read(paper: Paper, version = paper.current_version_id) {
+  mode.value = ""
+  if (!version) {
+    edit("version", paper)
+    return
+  }
+  db.remember(paper.id)
+  reader.value = { paper, version }
+}
+function key(e: KeyboardEvent) {
+  if (e.key === "Escape") {
+    reader.value = undefined
+    menu.value = ""
+    if (innerWidth <= 800) toggle.value = false
+  }
+  if (
+    (e.ctrlKey || e.metaKey) &&
+    e.key === "k" &&
+    !reader.value &&
+    !mode.value
+  ) {
+    e.preventDefault()
+    input.value?.focus()
+  }
+}
+async function leave() {
+  if (!db.demo) {
+    try {
+      await api.post("/auth/logout")
+    } catch {
+      ElMessage.error("退出未完成，请检查连接后重试")
+      return
+    }
+    sessionStorage.setItem("session", "")
+  }
+  db.$reset()
+  await router.replace("/")
+}
+onMounted(() => {
+  db.$reset()
+  if (route.path === "/demo") initDemo(db)
+  else db.reload()
+  window.addEventListener("keydown", key)
+})
+onBeforeUnmount(() => window.removeEventListener("keydown", key))
+const tone = (id: string) =>
+  "tone" + (db.projects.findIndex((p) => p.id === id) % 4)
+</script>
+<template>
+  <div class="shell" :class="{ toggle }" @click="menu = ''">
+    <button
+      v-if="toggle"
+      class="veil"
+      aria-label="关闭侧栏"
+      @click="toggle = false"
+    ></button>
+    <aside>
+      <div class="brand"><img src="/leaf.svg" alt="" />研页</div>
+      <div class="sidebody">
+        <h3>个人论文库</h3>
+        <button
+          v-for="n in nav"
+          class="nav"
+          :class="{ selected: active === n.id }"
+          :key="n.id"
+          @click="select(n.id)"
+        >
+          <component :is="n.icon" />{{ n.name }}<small>{{ n.count }}</small>
+        </button>
+        <h3>
+          研究课题<button
+            class="icon"
+            aria-label="新建课题"
+            title="新建课题"
+            @click="edit('project')"
+          >
+            <Plus />
+          </button>
+        </h3>
+        <button
+          v-for="p in db.projects"
+          :key="p.id"
+          class="nav"
+          :class="{ selected: active === p.id }"
+          @click="select(p.id)"
+        >
+          <Folder :class="tone(p.id)" fill="currentColor" /><span
+            class="truncate"
+            >{{ p.title }}</span
+          ><small>{{
+            db.papers.filter((x) => x.project_ids.includes(p.id)).length
+          }}</small>
+        </button>
+        <button v-if="!db.projects.length" class="nav" @click="edit('project')">
+          <FolderPlus />新建课题
+        </button>
+      </div>
+      <button v-if="db.user" class="space" @click="edit('storage')">
+        <span class="flex items-center gap-2"
+          ><HardDrive />文件空间<ChevronRight class="ml-auto"
+        /></span>
+        <progress :value="db.user.used_bytes" :max="db.user.limit_bytes" />
+        {{ mb(db.user.used_bytes) }} / {{ mb(db.user.limit_bytes) }}
+      </button>
+    </aside>
+    <div class="workspace">
+      <header>
+        <button class="icon" aria-label="切换侧栏" @click="toggle = !toggle">
+          <PanelLeft />
+        </button>
+        <span class="crumb">{{
+          project ? "研究课题" : "个人论文库"
+        }}</span><ChevronRight class="crumb" />
+        <strong class="truncate">{{ heading }}</strong>
+        <span class="flex-1" />
+        <span v-if="db.demo" class="demo">演示模式</span>
+        <button
+          class="avatar"
+          aria-label="个人中心"
+          title="个人中心"
+          @click="edit('profile')"
+        >
+          {{ (db.user?.nickname || db.user?.username || "研").slice(0, 1) }}
+        </button>
+        <span class="username truncate">{{
+          db.user?.nickname || db.user?.username
+        }}</span>
+        <button
+          class="icon"
+          :title="db.demo ? '退出演示' : '退出登录'"
+          aria-label="退出"
+          @click="leave"
+        >
+          <LogOut />
+        </button>
+      </header>
+      <main>
+        <section class="heading">
+          <h1>
+            {{ heading
+            }}<small
+              >{{
+                active === "recent"
+                  ? recent.length
+                  : (nav.find((n) => n.id === active)?.count ??
+                    db.papers.filter((p) => p.project_ids.includes(active))
+                      .length)
+              }}
+              篇</small
+            >
+          </h1>
+          <div class="flex gap-2 flex-wrap">
+            <button v-if="project" class="outline-btn" @click="edit('add')">
+              <Link2 />关联论文
+            </button>
+            <button class="outline-btn" @click="edit('record')">
+              <FilePlus2 />收藏题录
+            </button>
+            <button class="primary" @click="edit('upload')">
+              <Upload />上传 PDF
+            </button>
+          </div>
+        </section>
+        <p v-if="project?.goal" class="mt-3">{{ project.goal }}</p>
+        <section v-if="!active && recent.length && !query" class="recent">
+          <button class="subhead" @click="shelf = !shelf">
+            <Clock3 />最近阅读<ChevronDown :class="{ rotate: !shelf }" />
+          </button>
+          <div v-if="shelf" class="shelf">
+            <button
+              v-for="(p, i) in recent.slice(0, 3)"
+              :key="p.id"
+              class="book"
+              @click="read(p)"
+            >
+              <div class="cover" :class="'paper' + i">
+                <Sample
+                  v-if="db.demo && !db.files.has(p.current_version_id!)"
+                  :paper="p"
+                />
+                <BookOpen v-else />
+              </div>
+              <div class="min-w-0">
+                <b>{{ p.title }}</b
+                ><small>{{ p.authors || "作者待补录" }}</small
+                ><span><BookOpen />继续阅读</span>
+              </div>
+            </button>
+          </div>
+        </section>
+        <section class="toolbar">
+          <div class="search">
+            <Search /><input
+              ref="input"
+              type="search"
+              placeholder="搜索标题、作者或 DOI"
+              v-model.trim="query"
+              aria-label="搜索论文"
+            /><kbd v-if="!query">Ctrl K</kbd>
+          </div>
+          <label class="sort"
+            ><ArrowDownWideNarrow /><select v-model="sort" aria-label="排序">
+              <option value="new">
+                {{ active === "recent" ? "最近阅读" : "最近添加" }}
+              </option>
+              <option value="year">发表年份</option>
+              <option value="title">标题顺序</option>
+            </select></label
+          >
+        </section>
+        <section class="tablebox">
+          <div class="line labels">
+            <span>论文信息</span><span>所属课题</span><span>全文状态</span
+            ><span>添加日期</span><span>操作</span>
+          </div>
+          <div class="line row" v-for="(p, i) in rows" :key="p.id">
+            <button class="papername" @click="read(p)">
+              <span v-if="p.current_version_id" class="pdf"
+                ><FileText />PDF</span
+              ><span v-else class="pdf empty-icon"><Files /></span>
+              <div class="min-w-0">
+                <strong :title="p.title">{{ p.title }}</strong
+                ><small>{{
+                  [p.authors || "作者待补录", p.year]
+                    .filter(Boolean)
+                    .join("　·　")
+                }}</small>
+              </div>
+            </button>
+            <div class="tags">
+              <button
+                v-if="p.project_ids.length"
+                class="tag"
+                :class="tone(p.project_ids[0])"
+                @click="select(p.project_ids[0])"
+              >
+                {{ db.projects.find((x) => x.id === p.project_ids[0])?.title }}
+              </button>
+              <span v-else>—</span>
+              <span
+                v-if="p.project_ids.length > 1"
+                :title="
+                  db.projects
+                    .filter((x) => p.project_ids.includes(x.id))
+                    .map((x) => x.title)
+                    .join('、')
+                "
+                >+{{ p.project_ids.length - 1 }}</span
+              >
+            </div>
+            <button
+              class="status"
+              :class="{ missing: !p.current_version_id }"
+              @click="read(p)"
+            >
+              {{ p.current_version_id ? "已有全文" : "待补全文" }}
+            </button>
+            <time>{{
+              new Date(p.created_at).toLocaleDateString("sv-SE")
+            }}</time>
+            <div class="relative">
+              <button
+                class="icon"
+                aria-label="论文操作"
+                @click.stop="menu = menu === p.id ? '' : p.id"
+              >
+                <Ellipsis />
+              </button>
+              <div
+                class="pop"
+                :class="{ up: i > 3 && i > rows.length - 4 }"
+                v-if="menu === p.id"
+              >
+                <button @click="edit('link', p)"><Link2 />关联课题</button>
+                <button @click="edit('edit', p)"><PenLine />编辑题录</button>
+                <button @click="edit('version', p)"><Upload />补传 PDF</button>
+                <button v-if="p.version_count" @click="edit('history', p)">
+                  <History />历史版本
+                </button>
+              </div>
+            </div>
+          </div>
+          <div v-if="!rows.length" class="empty">
+            <LibraryBig />
+            <span>{{
+              db.loading
+                ? "加载中…"
+                : !db.user
+                  ? "暂时无法获取论文库"
+                  : query
+                    ? "没有匹配的论文"
+                    : active === "recent"
+                      ? "打开全文后可在这里继续阅读"
+                      : active === "missing"
+                        ? "暂无待补全文的题录"
+                        : "这里还没有论文"
+            }}</span>
+            <button v-if="!db.user && !db.loading" @click="db.reload()">
+              重新加载
+            </button>
+            <button v-if="query" @click="query = ''">清空搜索</button>
+            <button v-if="project && !query" @click="edit('add')">
+              从论文库关联
+            </button>
+          </div>
+        </section>
+        <div class="pager" v-if="filtered.length > 10">
+          <button :disabled="page === 1" aria-label="上一页" @click="page--">
+            <ChevronLeft />
+          </button>
+          {{ page }} / {{ Math.ceil(filtered.length / 10) }}
+          <button
+            :disabled="page * 10 >= filtered.length"
+            aria-label="下一页"
+            @click="page++"
+          >
+            <ChevronRight />
+          </button>
+        </div>
+      </main>
+    </div>
+    <Editor
+      v-if="mode"
+      :mode="mode"
+      :paper="focus"
+      :project="project?.id || ''"
+      @close="mode = ''"
+      @read="read"
+      @select="select"
+    />
+    <Reader v-if="reader" v-bind="reader" @close="reader = undefined" />
+  </div>
+</template>

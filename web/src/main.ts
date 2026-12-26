@@ -1,0 +1,46 @@
+import { createApp, h } from "vue"
+import { createPinia } from "pinia"
+import { RouterView, createRouter, createWebHistory } from "vue-router"
+import Library from "./features/Library.vue"
+import Auth from "./features/Auth.vue"
+import "element-plus/es/components/dialog/style/css"
+import "element-plus/es/components/message/style/css"
+import "./style.css"
+
+const router = createRouter({
+  history: createWebHistory(),
+  routes: [
+    {
+      path: "/",
+      redirect: () =>
+        sessionStorage.getItem("session") ? "/library" : "/login",
+    },
+    { path: "/login", component: Auth },
+    { path: "/register", component: Auth },
+    { path: "/demo", component: Library },
+    { path: "/library", component: Library },
+    { path: "/projects/:id", component: Library },
+    { path: "/:pathMatch(.*)*", redirect: "/" },
+  ],
+})
+router.beforeEach((to) => {
+  if (
+    (to.path === "/library" || to.path.startsWith("/projects/")) &&
+    !sessionStorage.getItem("session")
+  )
+    return "/login"
+  if (
+    ["/login", "/register"].includes(to.path) &&
+    sessionStorage.getItem("session")
+  )
+    return "/library"
+})
+createApp({
+  render: () =>
+    h(RouterView, {
+      key: router.currentRoute.value.path === "/demo" ? "demo" : "live",
+    }),
+})
+  .use(createPinia())
+  .use(router)
+  .mount("#app")
