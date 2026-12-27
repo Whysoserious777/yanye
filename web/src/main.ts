@@ -18,6 +18,10 @@ const router = createRouter({
     { path: "/login", component: Auth },
     { path: "/register", component: Auth },
     { path: "/demo", component: Library },
+    { path: "/demo/search", component: Library },
+    { path: "/demo/settings", component: Library },
+    { path: "/search", component: Library },
+    { path: "/settings", component: Library },
     { path: "/library", component: Library },
     { path: "/projects/:id", component: Library },
     { path: "/:pathMatch(.*)*", redirect: "/" },
@@ -25,7 +29,8 @@ const router = createRouter({
 })
 router.beforeEach((to) => {
   if (
-    (to.path === "/library" || to.path.startsWith("/projects/")) &&
+    (["/library", "/search", "/settings"].includes(to.path) ||
+      to.path.startsWith("/projects/")) &&
     !sessionStorage.getItem("session")
   )
     return "/login"
@@ -38,7 +43,7 @@ router.beforeEach((to) => {
 createApp({
   render: () =>
     h(RouterView, {
-      key: router.currentRoute.value.path === "/demo" ? "demo" : "live",
+      key: router.currentRoute.value.path.startsWith("/demo") ? "demo" : "live",
     }),
 })
   .use(createPinia())

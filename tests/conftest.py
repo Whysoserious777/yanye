@@ -79,7 +79,7 @@ def test_database(root):
 
 @pytest.fixture(scope="session")
 def api():
-    if {"app.config", "app.db"} & sys.modules.keys():
+    if {"app.core.config", "app.infrastructure.database.session"} & sys.modules.keys():
         pytest.fail("请在独立进程中运行此验收套件，避免复用已有数据库连接。")
     root = Path(tempfile.mkdtemp(prefix="paper-acceptance-"))
     print(f"验收数据位于 {root}")

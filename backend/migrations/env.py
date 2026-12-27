@@ -1,6 +1,6 @@
 from alembic import context
-
-from app.db import Base, engine
+from app.infrastructure.database.registry import Base
+from app.infrastructure.database.session import engine
 
 if context.is_offline_mode():
     context.configure(url=engine.url, target_metadata=Base.metadata, literal_binds=True)

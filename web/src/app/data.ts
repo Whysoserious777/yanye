@@ -7,6 +7,7 @@ export type User = {
   nickname?: string
   used_bytes: number
   limit_bytes: number
+  max_file_bytes?: number
 }
 export type Project = { id: string; title: string; goal?: string }
 export type Paper = {
@@ -19,6 +20,9 @@ export type Paper = {
   version_count: number
   size_bytes: number
   project_ids: string[]
+  links?: string[]
+  abstract?: string
+  can_fetch?: boolean
   created_at: string
   updated_at: string
 }

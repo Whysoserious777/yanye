@@ -109,6 +109,7 @@ export function initDemo(db: ReturnType<typeof useLibrary>) {
     id: "demo",
     username: "林知远",
     limit_bytes: 500000000,
+    max_file_bytes: 30000000,
     used_bytes: db.papers.reduce((n, x) => n + x.size_bytes, 0),
   }
   db.recent = ["sample0", "sample1", "sample3", "sample5"]

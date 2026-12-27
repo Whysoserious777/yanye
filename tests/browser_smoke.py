@@ -14,7 +14,7 @@ from playwright.sync_api import sync_playwright
 ROOT = Path(__file__).resolve().parents[1]
 BACKEND = ROOT / "backend"
 PYTHON = BACKEND / ".venv/Scripts/python.exe"
-WEB = "http://127.0.0.1:5173"
+WEB = f"http://127.0.0.1:{int(os.getenv('WEB_PORT', '5173'))}"
 
 
 def run(api):
@@ -64,6 +64,17 @@ def run(api):
         page.locator("form .primary").click()
         page.locator(".papername").first.wait_for()
         assert "浏览器验收" in page.locator(".papername").first.inner_text()
+        if os.getenv("LIVE_SEARCH") == "1":
+            page.set_default_timeout(65000)
+            page.get_by_text("论文检索", exact=True).first.click()
+            page.get_by_label("检索关键词").fill("quantum computing")
+            page.locator(".querybox button").click()
+            record = page.locator(".discover article").filter(has_text="arXiv").first
+            record.get_by_text("加入论文库").click()
+            record.get_by_text("阅读全文").click()
+            page.wait_for_selector(".reader canvas[style]")
+            page.get_by_label("关闭阅读", exact=True).click()
+            print("Live search, save and PDF reading passed")
         assert not errors, errors
         print("Browser smoke passed")
         browser.close()

@@ -4,17 +4,20 @@ from uuid import uuid4
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
-from sqlalchemy import text
 from starlette.exceptions import HTTPException
 
-from . import auth, library, upload
-from .config import FILE_LIMIT
-from .db import engine
+from app.core.config import FILE_LIMIT
+from app.core.exceptions import BusinessError
+from app.infrastructure.database.session import check_database
+from app.router import router
 
-app = FastAPI(title="智能论文辅助系统", version="0.1.0")
-app.include_router(auth.router, prefix="/api/v1")
-app.include_router(upload.router, prefix="/api/v1")
-app.include_router(library.router, prefix="/api/v1")
+app = FastAPI(title="智能论文辅助系统", version="0.2.0")
+app.include_router(router)
+
+
+@app.exception_handler(BusinessError)
+async def business_error(request, exc):
+    return error(exc.status, exc.code, exc.message)
 
 
 def error(status, code, message, details=None):
@@ -65,9 +68,8 @@ async def internal_error(request, exc):
     return response
 
 
-@app.get("/api/v1/health")
-@app.get("/health")
+@app.get("/api/v1/health", tags=["系统"], summary="检查服务与数据库")
+@app.get("/health", tags=["系统"], summary="检查服务与数据库")
 def health():
-    with engine.connect() as conn:
-        conn.execute(text("SELECT 1 FROM account LIMIT 1"))
+    check_database()
     return {"status": "ok"}

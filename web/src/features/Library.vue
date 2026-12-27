@@ -16,6 +16,10 @@ import {
   FilePlus2,
   Upload,
   Search,
+  SlidersHorizontal,
+  Telescope,
+  ExternalLink,
+  Download,
   ArrowDownWideNarrow,
   Ellipsis,
   FileText,
@@ -26,8 +30,11 @@ import {
   ChevronDown,
   Files,
 } from "lucide-vue-next"
-import { ElMessage } from "element-plus"
-import { useLibrary, api, mb, type Paper } from "../app/data"
+import { ElDialog, ElMessage } from "element-plus"
+import { useLibrary, api, mb, errorText, type Paper } from "../app/data"
+import { lockAll, publicLink, host, type Saved } from "../app/models"
+import Discover from "./Discover.vue"
+import ModelSettings from "./ModelSettings.vue"
 import { initDemo } from "../app/demo"
 import Reader from "./Reader.vue"
 import Editor from "./Editor.vue"
@@ -47,6 +54,36 @@ const toggle = ref(false),
   shelf = ref(true),
   input = ref<HTMLInputElement>()
 const project = computed(() => db.projects.find((x) => x.id === active.value))
+const section = computed(() =>
+  route.path.endsWith("/search")
+    ? "论文检索"
+    : route.path.endsWith("/settings")
+      ? "模型设置"
+      : "",
+)
+const sourceInfo = ref<Paper>()
+const getting = ref(false)
+async function fetchPaper(p: Paper) {
+  getting.value = true
+  try {
+    const { data } = await api.post<Saved>(
+      "/papers/" + p.id + "/fetch",
+      {},
+      { timeout: 90000 },
+    )
+    ElMessage.info(data.message)
+    await db.reload()
+  } catch (error) {
+    ElMessage.error(errorText(error))
+  } finally {
+    getting.value = false
+  }
+}
+function navigate(path: string) {
+  if (innerWidth <= 800) toggle.value = false
+  active.value = ""
+  router.push((db.demo ? "/demo" : "") + path)
+}
 const nav = computed(() => [
   { id: "", name: "全部论文", icon: LibraryBig, count: db.papers.length },
   { id: "recent", name: "最近阅读", icon: Clock3, count: recent.value.length },
@@ -59,6 +96,7 @@ const nav = computed(() => [
 ])
 const heading = computed(
   () =>
+    section.value ||
     nav.value.find((n) => n.id === active.value)?.name ||
     project.value?.title ||
     "课题",
@@ -108,6 +146,7 @@ function select(id: string) {
   query.value = ""
   menu.value = ""
   if (innerWidth <= 800) toggle.value = false
+  if (db.demo && section.value) router.push("/demo")
   if (!db.demo)
     router
       .push(
@@ -150,6 +189,7 @@ function key(e: KeyboardEvent) {
   }
 }
 async function leave() {
+  lockAll()
   if (!db.demo) {
     try {
       await api.post("/auth/logout")
@@ -164,11 +204,14 @@ async function leave() {
 }
 onMounted(() => {
   db.$reset()
-  if (route.path === "/demo") initDemo(db)
+  if (route.path.startsWith("/demo")) initDemo(db)
   else db.reload()
   window.addEventListener("keydown", key)
 })
-onBeforeUnmount(() => window.removeEventListener("keydown", key))
+onBeforeUnmount(() => {
+  window.removeEventListener("keydown", key)
+  lockAll()
+})
 const tone = (id: string) =>
   "tone" + (db.projects.findIndex((p) => p.id === id) % 4)
 </script>
@@ -185,9 +228,16 @@ const tone = (id: string) =>
       <div class="sidebody">
         <h3>个人论文库</h3>
         <button
+          class="nav"
+          :class="{ selected: section === '论文检索' }"
+          @click="navigate('/search')"
+        >
+          <Telescope />论文检索
+        </button>
+        <button
           v-for="n in nav"
           class="nav"
-          :class="{ selected: active === n.id }"
+          :class="{ selected: !section && active === n.id }"
           :key="n.id"
           @click="select(n.id)"
         >
@@ -221,6 +271,13 @@ const tone = (id: string) =>
           <FolderPlus />新建课题
         </button>
       </div>
+      <button
+        class="nav"
+        :class="{ selected: section === '模型设置' }"
+        @click="navigate('/settings')"
+      >
+        <SlidersHorizontal />模型设置
+      </button>
       <button v-if="db.user" class="space" @click="edit('storage')">
         <span class="flex items-center gap-2"
           ><HardDrive />文件空间<ChevronRight class="ml-auto"
@@ -235,7 +292,7 @@ const tone = (id: string) =>
           <PanelLeft />
         </button>
         <span class="crumb">{{
-          project ? "研究课题" : "个人论文库"
+          section ? "工作台" : project ? "研究课题" : "个人论文库"
         }}</span><ChevronRight class="crumb" />
         <strong class="truncate">{{ heading }}</strong>
         <span class="flex-1" />
@@ -260,7 +317,22 @@ const tone = (id: string) =>
           <LogOut />
         </button>
       </header>
-      <main>
+      <KeepAlive>
+        <Discover
+          v-if="section === '论文检索' && db.user"
+          @settings="navigate('/settings')"
+          @read="read"
+        />
+      </KeepAlive>
+      <ModelSettings
+        v-if="section === '模型设置' && db.user"
+        @search="navigate('/search')"
+      />
+      <main v-if="section && !db.user" class="empty">
+        {{ db.loading ? "加载中…" : "账户加载失败" }}
+        <button v-if="!db.loading" @click="db.reload()">重新加载</button>
+      </main>
+      <main v-if="!section">
         <section class="heading">
           <h1>
             {{ heading
@@ -307,8 +379,9 @@ const tone = (id: string) =>
                 <BookOpen v-else />
               </div>
               <div class="min-w-0">
-                <b>{{ p.title }}</b
-                ><small>{{ p.authors || "作者待补录" }}</small
+                <b>{{ p.title }}</b><small>{{
+                  p.authors || "作者待补录"
+                }}</small
                 ><span><BookOpen />继续阅读</span>
               </div>
             </button>
@@ -345,8 +418,7 @@ const tone = (id: string) =>
                 ><FileText />PDF</span
               ><span v-else class="pdf empty-icon"><Files /></span>
               <div class="min-w-0">
-                <strong :title="p.title">{{ p.title }}</strong
-                ><small>{{
+                <strong :title="p.title">{{ p.title }}</strong><small>{{
                   [p.authors || "作者待补录", p.year]
                     .filter(Boolean)
                     .join("　·　")
@@ -398,6 +470,19 @@ const tone = (id: string) =>
                 v-if="menu === p.id"
               >
                 <button @click="edit('link', p)"><Link2 />关联课题</button>
+                <button
+                  v-if="p.links?.length || p.abstract"
+                  @click="sourceInfo = p"
+                >
+                  <ExternalLink />摘要与来源
+                </button>
+                <button
+                  v-if="p.can_fetch && !p.current_version_id"
+                  :disabled="getting"
+                  @click="fetchPaper(p)"
+                >
+                  <Download />获取全文
+                </button>
                 <button @click="edit('edit', p)"><PenLine />编辑题录</button>
                 <button @click="edit('version', p)"><Upload />补传 PDF</button>
                 <button v-if="p.version_count" @click="edit('history', p)">
@@ -455,5 +540,27 @@ const tone = (id: string) =>
       @select="select"
     />
     <Reader v-if="reader" v-bind="reader" @close="reader = undefined" />
+    <ElDialog
+      :model-value="!!sourceInfo"
+      title="摘要与来源"
+      width="min(620px,94vw)"
+      @close="sourceInfo = undefined"
+    >
+      <template v-if="sourceInfo">
+        <b>{{ sourceInfo.title }}</b>
+        <p class="my-4 leading-7 wrap-anywhere">
+          {{ sourceInfo.abstract || "未提供摘要" }}
+        </p>
+        <a
+          v-for="url in sourceInfo.links?.filter((link) => publicLink(link))"
+          :key="url"
+          class="flex items-center gap-2 my-2 text-teal-800 wrap-anywhere"
+          target="_blank"
+          rel="noopener noreferrer"
+          :href="publicLink(url)"
+          >{{ host(url) }}<ExternalLink
+        /></a>
+      </template>
+    </ElDialog>
   </div>
 </template>

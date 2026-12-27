@@ -20,6 +20,7 @@ const emit = defineEmits<{
 }>()
 const db = useLibrary()
 const projectId = ref(props.project)
+const fileLimit = computed(() => db.user?.max_file_bytes || 30_000_000)
 const busy = ref(false),
   message = ref(""),
   file = ref<File>(),
@@ -120,8 +121,12 @@ if (props.mode === "history" && props.paper) {
 }
 function choose(f?: File) {
   if (!f) return
-  if (!f.name.toLowerCase().endsWith(".pdf") || !f.size || f.size > 30000000) {
-    message.value = "请选择不超过 30 MB 的有效 PDF"
+  if (
+    !f.name.toLowerCase().endsWith(".pdf") ||
+    !f.size ||
+    f.size > fileLimit.value
+  ) {
+    message.value = "请选择不超过 " + mb(fileLimit.value) + " 的有效 PDF"
     file.value = undefined
     return
   }
@@ -280,7 +285,8 @@ async function save() {
         >
           <UploadCloud />{{ file?.name || "点击或拖入 PDF 文件"
           }}<small
-            >单文件上限 30 MB{{ db.demo ? "，演示文件刷新后失效" : "" }}</small
+            >单文件上限 {{ mb(fileLimit)
+            }}{{ db.demo ? "，演示文件刷新后失效" : "" }}</small
           >
           <input
             type="file"
