@@ -27,7 +27,7 @@
 - PostgreSQL 位于指定的虚拟机。项目库为 thesis_assistant，账号为 thesis_app，业务表位于 public。项目不使用保险项目账号运行。连接串和签名密钥仅保存在被 Git 忽略的 backend/.env，系统环境变量优先。
 - 原件位于运行后端的电脑上，默认目录为 backend/private。备份或迁移时同时保存数据库和原件，并单独保护配置。数据库备份本身不含 PDF 文件。
 - 换机后参照 [环境变量样例](backend/.env.example) 配置专用库和随机签名密钥，执行 `uv sync --locked`（backend 目录）及 `npm install`（web 目录）。仅在需要迁移时从根目录运行 `.\start-dev.ps1 -Migrate`。没有 .env 和 DATABASE_URL 时脚本使用独立的本机 SQLite 开发库，不会读取虚拟机数据；未显式设置签名密钥时会在 backend/.local 下生成并复用本机开发密钥，删除该文件会使已有登录失效。
-- Milvus 地址已预留。关键词检索通过独立服务访问 OpenAlex 和 arXiv。智能扩词和筛选需要在模型设置页配置个人密钥、测试连接并指定模型。密钥密文保存在本机浏览器，测试连接和模型调用可能产生费用。
+- Milvus 地址已预留。关键词检索通过独立服务访问 OpenAlex 和 arXiv。智能扩词和筛选需要在模型设置页配置个人密钥、测试连接并指定模型；DeepSeek 预设会关闭默认思考模式，以保证短 JSON 的输出额度，模型 ID 以服务商当前模型列表为准（本次验证可用 `deepseek-flash`、`deepseek-v4-pro`）。密钥密文保存在本机浏览器，测试连接和模型调用可能产生费用。
 
 ## 验收
 

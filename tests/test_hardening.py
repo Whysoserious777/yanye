@@ -188,3 +188,73 @@ def test_short_model_key_not_treated_as_reflection(api, monkeypatch):
             assert response.json()["query"] == "review"
         else:
             assert response.json()["code"] == "INCOMPATIBLE"
+
+
+def test_deepseek_payload_and_truncated_output(api, monkeypatch):
+    from app.infrastructure import http as outbound
+    from app.infrastructure.database.session import Sessions
+    from app.modules.llm.model import ModelCall
+    from sqlalchemy import select
+
+    owner = signup(api, "模型请求适配")
+    payloads = []
+    state = {"truncated": False}
+
+    def reply(url, limit, **kwargs):
+        payloads.append(json.loads(kwargs["data"]))
+        return json.dumps(
+            {
+                "choices": [
+                    {
+                        "finish_reason": "length" if state["truncated"] else "stop",
+                        "message": {"content": "" if state["truncated"] else "OK"},
+                    }
+                ],
+                "usage": {"total_tokens": 7},
+            }
+        ).encode()
+
+    monkeypatch.setattr(outbound, "request", reply)
+    profiles = {}
+    for provider, model in [("deepseek", "deepseek-probe"), ("custom", "custom-probe")]:
+        profiles[provider] = success(
+            api.post(
+                "models",
+                headers=owner,
+                json={
+                    "name": provider,
+                    "provider": provider,
+                    "base_url": "https://example.com/v1",
+                    "model": model,
+                },
+            )
+        )
+    headers = {**owner, "X-Model-Key": "adapter-probe-key"}
+    for provider in ("deepseek", "custom"):
+        success(
+            api.post(
+                f"models/{profiles[provider]['id']}/test",
+                headers=headers,
+                json={"revision": 1},
+            )
+        )
+    assert payloads[0]["thinking"] == {"type": "disabled"}
+    assert "thinking" not in payloads[1]
+
+    state["truncated"] = True
+    response = api.post(
+        f"models/{profiles['deepseek']['id']}/test",
+        headers=headers,
+        json={"revision": 1},
+    )
+    assert response.status_code == 502
+    assert response.json()["code"] == "OUTPUT_TRUNCATED"
+    with Sessions() as db:
+        statuses = list(
+            db.scalars(
+                select(ModelCall.status)
+                .where(ModelCall.model == "deepseek-probe")
+                .order_by(ModelCall.created_at)
+            )
+        )
+    assert statuses == ["ok", "OUTPUT_TRUNCATED"]

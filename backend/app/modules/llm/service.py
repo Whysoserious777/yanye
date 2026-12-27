@@ -115,15 +115,17 @@ def remove(pid: UUID, revision: int, user: Account, db: Session):
 
 
 def invoke(db, profile, operation, key, prompt, maximum, count=0):
-    payload = json.dumps(
-        {
-            "model": profile.model,
-            "messages": [{"role": "user", "content": prompt}],
-            "max_tokens": maximum,
-            "stream": False,
-        },
-        ensure_ascii=False,
-    ).encode()
+    request_data = {
+        "model": profile.model,
+        "messages": [{"role": "user", "content": prompt}],
+        "max_tokens": maximum,
+        "stream": False,
+    }
+    if profile.provider == "deepseek":
+        # DeepSeek 当前模型默认思考，会先输出 reasoning_content 并占用 max_tokens；
+        # 这里的扩词和筛选只需短 JSON，关闭思考可避免答案为空或额度不足。
+        request_data["thinking"] = {"type": "disabled"}
+    payload = json.dumps(request_data, ensure_ascii=False).encode()
     start = monotonic()
     status = "ok"
     tokens = None
@@ -135,7 +137,11 @@ def invoke(db, profile, operation, key, prompt, maximum, count=0):
         usage = (response.get("usage") or {}).get("total_tokens")
         if type(usage) is int and 0 <= usage < 2**63:
             tokens = usage
-        content = response["choices"][0]["message"]["content"]
+        choice = response["choices"][0]
+        if choice.get("finish_reason") == "length":
+            status = "OUTPUT_TRUNCATED"
+            fail(502, status, "模型输出达到上限，请关闭深度思考或提高输出限额后重试")
+        content = choice["message"]["content"]
         if not isinstance(content, str) or not content.strip():
             raise ValueError
         if operation == "test":
