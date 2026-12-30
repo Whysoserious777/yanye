@@ -1,8 +1,8 @@
 <script setup lang="ts">
+import ParsePreference from "./ParsePreference.vue"
 import { computed, onMounted, onBeforeUnmount, ref } from "vue"
 import { ElDialog, ElMessage } from "element-plus"
 import {
-  LockKeyhole,
   Plus,
   SlidersHorizontal,
   ShieldCheck,
@@ -17,10 +17,9 @@ import {
   defaults,
   forgetKey,
   host,
-  lockAll,
-  openKey,
+  requestModel,
+  saveKey,
   readSettings,
-  unlocked,
   withModel,
   type Profile,
   type Settings,
@@ -50,6 +49,7 @@ const fresh = () => ({
 })
 const draft = ref(fresh())
 function providerChanged() {
+  resetEndpoint()
   draft.value.base_url = vendors[draft.value.provider][1]
 }
 const state = ref(defaults()),
@@ -58,33 +58,73 @@ const state = ref(defaults()),
   notice = ref(""),
   storageWarning = ref("")
 const saved = ref<string[]>([])
+const pendingCleanup = ref<Profile[]>([])
+async function cleanupKey(p: Profile) {
+  try {
+    await forgetKey(user, p)
+    pendingCleanup.value = pendingCleanup.value.filter(
+      (old) => old.id !== p.id || old.revision !== p.revision,
+    )
+  } catch {
+    if (
+      !pendingCleanup.value.some(
+        (old) => old.id === p.id && old.revision === p.revision,
+      )
+    )
+      pendingCleanup.value.push(p)
+  }
+}
 const available = computed(() => state.value.items.filter((p) => p.tested))
-const modal = ref<"" | "create" | "edit" | "key" | "unlock" | "test">(""),
+const modal = ref<"" | "create" | "edit" | "key" | "test">(""),
   target = ref<Profile>()
 const titles = {
   create: "新建配置",
   edit: "编辑配置",
-  key: "设置本机密钥",
-  unlock: "解锁本机密钥",
+  key: "连接已有模型",
   test: "测试连接",
 }
-const secretField = ref<HTMLInputElement>(),
-  phraseField = ref<HTMLInputElement>()
+const secretField = ref<HTMLInputElement>()
+const catalog = ref<string[]>([])
+const manual = ref(false)
+const connected = ref(false)
+const enteredKey = ref(false)
+const nameOnly = computed(
+  () =>
+    modal.value === "edit" &&
+    !enteredKey.value &&
+    draft.value.provider === target.value?.provider &&
+    draft.value.base_url === target.value?.base_url,
+)
+function keyChanged() {
+  enteredKey.value = !!secretField.value?.value.trim()
+  invalidate()
+}
+function invalidate() {
+  notice.value = ""
+  connected.value = false
+  catalog.value = []
+  manual.value = false
+  draft.value.model = ""
+}
+function resetEndpoint() {
+  invalidate()
+  clearFields()
+}
 function clearFields() {
+  enteredKey.value = false
   if (secretField.value) secretField.value.value = ""
-  if (phraseField.value) phraseField.value.value = ""
 }
 function show(action: typeof modal.value, p?: Profile) {
-  clearFields()
+  resetEndpoint()
   target.value = p
   notice.value = ""
   if (action === "create") draft.value = fresh()
-  else if (action === "edit" && p)
+  else if ((action === "edit" || action === "key") && p)
     draft.value = {
       name: p.name,
       provider: p.provider as keyof typeof vendors,
       base_url: p.base_url,
-      model: p.model,
+      model: "",
     }
   modal.value = action
 }
@@ -103,7 +143,7 @@ async function run(fn: () => Promise<void>) {
 function load() {
   run(async () => {
     if (!db.demo) {
-      state.value = await readSettings()
+      state.value = await readSettings(user)
       try {
         const keys = await Promise.all(
           state.value.items.map(async (p) =>
@@ -165,64 +205,102 @@ function removeProfile(p: Profile) {
     })
     state.value.items = state.value.items.filter((x) => x.id !== p.id)
     saved.value = saved.value.filter((x) => x !== p.id)
-    try {
-      await forgetKey(user, p)
-    } catch {
-      // 服务端配置已删除；残留的本机密文无法再通过旧绑定使用。
-    }
+    await cleanupKey(p)
     ElMessage.success("模型配置已删除")
   })
 }
 function act() {
   run(async () => {
-    if (modal.value === "create") {
-      const { data } = await api.post<Profile>("/models", draft.value)
-      state.value.items.push(data)
-      show("key", data)
-      return
-    }
-    const p = target.value!
-    if (modal.value === "edit") {
-      const { data } = await api.patch<Profile>("/models/" + p.id, {
-        ...draft.value,
-        revision: p.revision,
-      })
-      state.value.items = state.value.items.map((x) =>
-        x.id === p.id ? data : x,
-      )
-      saved.value = saved.value.filter((x) => x !== p.id)
-      try {
-        await forgetKey(user, p)
-      } catch {
-        // 服务端配置已更新；旧版本的本机密文不再匹配新绑定。
-      }
-      ElMessage.success("配置已更新，请重新设置密钥并测试连接")
-      show("")
-      return
-    }
-    if (modal.value === "test") {
-      const data = await withModel<Profile>(
+    const p = target.value
+    if (modal.value === "test" && p) {
+      const result = await withModel<Profile>(
         user,
         p,
         "/models/" + p.id + "/test",
         { revision: p.revision },
       )
       state.value.items = state.value.items.map((x) =>
+        x.id === p.id ? result : x,
+      )
+      ElMessage.success({ message: "测试已通过", duration: 2500 })
+      show("")
+      return
+    }
+    if (nameOnly.value && p) {
+      if (!draft.value.name || draft.value.name === p.name) return
+      const { data } = await api.patch<Profile>("/models/" + p.id + "/name", {
+        name: draft.value.name,
+        previous_name: p.name,
+        revision: p.revision,
+      })
+      state.value.items = state.value.items.map((x) =>
         x.id === p.id ? data : x,
       )
-      ElMessage.success("连接成功，可在偏好中选择该模型")
-    } else {
-      const secret =
-        modal.value === "key" ? secretField.value!.value.trim() : undefined
-      const phrase = phraseField.value!.value
-      clearFields()
-      if (modal.value === "key" && !secret)
-        throw new Error("请输入有效的 API Key")
-      await openKey(user, p, phrase, secret)
-      if (!saved.value.includes(p.id)) saved.value.push(p.id)
-      ElMessage.success("本机密钥已解锁")
+      show("")
+      ElMessage.success("配置名称已更新")
+      return
     }
+    const secret = secretField.value!.value.trim()
+    const { provider, base_url, model, name } = draft.value
+    if (!connected.value) {
+      const result = await requestModel<{ models: string[]; manual?: boolean }>(
+        secret,
+        "/models/discover",
+        { provider, base_url },
+      )
+      if (!result.models.length && !result.manual)
+        throw new Error("连接成功，但没有返回可用模型，请检查账号权限。")
+      catalog.value = result.models
+      manual.value = !!result.manual
+      connected.value = true
+      draft.value.model =
+        p && (manual.value || catalog.value.includes(p.model)) ? p.model : ""
+      return
+    }
+    if (!model || (!manual.value && !catalog.value.includes(model)))
+      throw new Error("请选择模型")
+    const payload = {
+      provider,
+      base_url,
+      model,
+      name: name || model.slice(0, 80),
+    }
+    let result: Profile
+    if (modal.value === "key" && p) {
+      result = await requestModel<Profile>(
+        secret,
+        "/models/" + p.id + "/test",
+        { revision: p.revision },
+      )
+    } else if (p) {
+      result = await requestModel<Profile>(
+        secret,
+        "/models/" + p.id,
+        { ...payload, revision: p.revision },
+        "PATCH",
+      )
+    } else {
+      result = await requestModel<Profile>(secret, "/models", payload)
+    }
+    if (p)
+      state.value.items = state.value.items.map((x) =>
+        x.id === p.id ? result : x,
+      )
+    else state.value.items.push(result)
     show("")
+    if (p && p.revision !== result.revision) {
+      saved.value = saved.value.filter((id) => id !== p.id)
+      await cleanupKey(p)
+    }
+    try {
+      await saveKey(user, result, secret)
+      if (!saved.value.includes(result.id)) saved.value.push(result.id)
+      ElMessage.success({ message: "测试已通过，配置已保存", duration: 2500 })
+    } catch {
+      throw new Error(
+        "模型配置已保存，但 API Key 保存失败。请检查浏览器存储权限，再重新连接。",
+      )
+    }
   })
 }
 </script>
@@ -230,6 +308,7 @@ function act() {
   <main class="preferences">
     <section class="heading">
       <h1>模型设置</h1>
+      <ParsePreference v-if="!db.demo" />
       <button class="outline-btn" @click="$emit('search')">
         <ArrowLeft />返回论文检索
       </button>
@@ -243,6 +322,17 @@ function act() {
     </p>
     <p v-if="notice && !modal" role="alert" class="error">{{ notice }}</p>
     <p v-if="storageWarning" role="alert" class="error">{{ storageWarning }}</p>
+    <p
+      v-for="old in pendingCleanup"
+      :key="old.id + ':' + old.revision"
+      role="alert"
+      class="error"
+    >
+      “{{ old.name }}”的配置变更已保存，但此浏览器中的旧密钥清理失败。
+      <button :disabled="busy" @click="run(() => cleanupKey(old))">
+        重试清理
+      </button>
+    </p>
     <div v-if="!ready" class="empty">
       {{ busy ? "正在读取配置…" : ""
       }}<button v-if="!busy" @click="load">重新加载</button>
@@ -262,42 +352,25 @@ function act() {
         <div v-if="!state.items.length" class="setup">
           <strong>添加第一个模型</strong>
           <p>
-            选择服务商并填写模型名称，再用独立口令在本机保存 API
-            Key。连接测试通过后，就可以设置主模型了。
+            填写服务地址和 API
+            Key，点击连接后选择模型。验证通过后，可在调用偏好中设置主模型。
           </p>
         </div>
         <article v-for="p of state.items" :key="p.id">
-          <div class="heading">
-            <strong>{{ p.name }}</strong>
-            <span class="status" :class="{ missing: !p.tested }">{{
-              p.tested ? "测试已通过" : "待测试"
-            }}</span>
-            <span v-if="inUse(p)" class="status">使用中</span>
+          <div class="profile-info">
+            <div class="heading">
+              <strong>{{ p.name }}</strong>
+              <span v-if="!p.tested" class="status missing">待测试</span>
+              <span v-if="inUse(p)" class="status">使用中</span>
+            </div>
+            <p>{{ p.model }}</p>
           </div>
-          <p>{{ p.model }}</p>
-          <small>{{ p.base_url }}</small>
           <div class="key-actions">
-            <span
-              ><LockKeyhole />{{
-                unlocked(user, p)
-                  ? "已解锁"
-                  : saved.includes(p.id)
-                    ? "已锁定"
-                    : "本机未配置"
-              }}</span
-            >
-            <button
-              v-if="saved.includes(p.id) && !unlocked(user, p)"
-              :disabled="busy"
-              @click="show('unlock', p)"
-            >
-              解锁
-            </button>
             <button :disabled="busy || db.demo" @click="show('key', p)">
-              {{ saved.includes(p.id) ? "重设密钥" : "设置密钥" }}
+              {{ saved.includes(p.id) ? "更换 API Key" : "填写 API Key" }}
             </button>
             <button
-              :disabled="busy || !unlocked(user, p)"
+              :disabled="busy || !saved.includes(p.id)"
               @click="show('test', p)"
             >
               测试连接
@@ -319,16 +392,10 @@ function act() {
           </div>
         </article>
         <p class="explain">
-          本机密钥加密保存在当前浏览器，闲置 30
-          分钟自动锁定。编辑地址、模型或名称后会要求重新设置密钥并测试连接；正在使用的配置需先切换并保存。
+          API Key
+          加密保存在当前浏览器，刷新后自动使用。请在可信设备上操作。更换浏览器或升级旧口令配置时，需重新填写一次
+          API Key。
         </p>
-        <button
-          v-if="state.items.some((p) => unlocked(user, p))"
-          class="outline-btn"
-          @click="lockAll"
-        >
-          <LockKeyhole />锁定全部密钥
-        </button>
       </section>
       <form class="fields" @submit.prevent="commit">
         <h2><Settings2 />调用偏好</h2>
@@ -387,7 +454,8 @@ function act() {
     <ElDialog
       :model-value="!!modal"
       :title="modal ? titles[modal] : ''"
-      width="min(480px,94vw)"
+      :width="modal === 'edit' ? 'min(640px,94vw)' : 'min(480px,94vw)'"
+      align-center
       :close-on-click-modal="false"
       :show-close="!busy"
       :close-on-press-escape="!busy"
@@ -397,19 +465,24 @@ function act() {
       <form
         v-if="modal"
         class="fields"
+        :class="{ 'edit-grid': modal === 'edit' }"
         autocomplete="off"
         @submit.prevent="act"
       >
-        <template v-if="modal === 'create' || modal === 'edit'">
-          <label
+        <template v-if="modal !== 'test'">
+          <label v-if="modal === 'edit'"
             >配置名称<input
               v-model.trim="draft.name"
-              required
               maxlength="80"
-              placeholder="例如，日常研究"
+              required
+              :disabled="busy"
           /></label>
           <label
-            >服务商<select v-model="draft.provider" @change="providerChanged">
+            >服务商<select
+              v-model="draft.provider"
+              :disabled="busy || modal === 'key'"
+              @change="providerChanged"
+            >
               <option v-for="(vendor, id) in vendors" :key="id" :value="id">
                 {{ vendor[0] }}
               </option>
@@ -418,80 +491,110 @@ function act() {
           <label
             >服务地址（Base URL）<input
               v-model.trim="draft.base_url"
+              @input="resetEndpoint"
+              :disabled="busy || modal === 'key'"
               required
               type="url"
               maxlength="500"
               pattern="https://.+"
-              :readonly="draft.provider !== 'custom'"
+              :readonly="
+                draft.provider !== 'custom' && draft.provider !== 'qwen'
+              "
               placeholder="https://example.org/v1"
           /></label>
+          <p v-if="draft.provider === 'qwen'" class="explain">
+            可填写百炼控制台提供的地域或工作空间地址，保留 /compatible-mode/v1。
+          </p>
+          <p v-if="draft.provider === 'custom'" class="explain">
+            仅支持 OpenAI Chat Completions
+            兼容服务。该地址将收到密钥和请求内容，请核实域名。无需填写
+            /chat/completions。
+          </p>
           <label
-            >模型名称<input
-              v-model.trim="draft.model"
-              required
-              maxlength="160"
-              placeholder="填写服务商提供的模型 ID"
+            >API Key<input
+              type="password"
+              ref="secretField"
+              autocomplete="new-password"
+              :required="!nameOnly"
+              maxlength="4096"
+              :disabled="busy"
+              @input="keyChanged"
+              :placeholder="
+                modal === 'edit' ? '仅改名称时留空' : '填写服务商提供的 API Key'
+              "
           /></label>
-          <p v-if="modal === 'edit'" class="explain">
-            保存后需要重新设置密钥并测试连接；修改服务地址后旧密钥不会发送到新地址。
-          </p>
-        </template>
-        <template v-else-if="target">
-          <p class="wrap-anywhere">
-            {{ target.name }} · {{ target.model }}<br /><b>{{
-              host(target.base_url)
-            }}</b>
-          </p>
-          <p v-if="modal === 'test'">
-            将发送固定测试文本，可能产生少量费用，不会发送论文或草稿。
-          </p>
-          <template v-else>
-            <label v-if="modal === 'key'"
-              >API Key<input
-                ref="secretField"
-                type="password"
-                autocomplete="new-password"
-                required
-                maxlength="4096"
-            /></label>
-            <label
-              >{{ modal === "key" ? "设置独立解锁口令" : "本机解锁口令"
-              }}<input
-                ref="phraseField"
-                type="password"
-                autocomplete="new-password"
-                minlength="10"
-                required
-                placeholder="至少 10 个字符"
-            /></label>
-            <small
-              >忘记口令需要重新输入 API
-              Key。关页后已获授权的任务可继续，主动退出会撤销当前会话授权。</small
+          <template v-if="connected">
+            <small v-if="manual"
+              >未找到模型列表接口，尚未验证 API Key。请核对地址，或手动填写模型
+              ID 后验证。</small
             >
-            <button
-              v-if="modal === 'unlock'"
-              type="button"
-              class="text-teal-800"
-              @click="show('key', target)"
+            <small v-else
+              >连接成功，返回
+              {{ catalog.length }} 个模型。保存时将验证对话权限。</small
             >
-              忘记口令，重新设置密钥
-            </button>
+            <template v-if="modal === 'key'">
+              <p class="wrap-anywhere">当前模型 · {{ target?.model }}</p>
+              <p v-if="!draft.model" class="error">
+                此密钥的列表中没有当前模型，请检查权限或新建配置。
+              </p>
+            </template>
+            <template v-else>
+              <label v-if="manual"
+                >模型 ID<input
+                  v-model.trim="draft.model"
+                  maxlength="160"
+                  required
+                  :disabled="busy"
+              /></label>
+              <label v-else
+                >选择模型<select
+                  v-model="draft.model"
+                  required
+                  :disabled="busy"
+                >
+                  <option value="" disabled>请选择对话模型</option>
+                  <option v-for="id in catalog" :key="id" :value="id">
+                    {{ id }}
+                  </option>
+                </select></label
+              >
+              <label v-if="modal === 'create'"
+                >配置名称（可选）<input
+                  v-model.trim="draft.name"
+                  maxlength="80"
+                  :disabled="busy"
+                  :placeholder="draft.model || '默认使用模型名称'"
+              /></label>
+            </template>
           </template>
         </template>
+        <p v-else-if="target" class="wrap-anywhere">
+          {{ target.model }} · {{ host(target.base_url) }}
+        </p>
+        <small v-if="connected || modal === 'test'"
+          >将发送一条测试消息，可能产生少量费用。不会发送论文或草稿。</small
+        >
         <p role="alert" v-if="notice" class="error">{{ notice }}</p>
-        <button class="primary" :disabled="busy">
+        <button
+          v-if="nameOnly"
+          class="primary"
+          :disabled="busy || !draft.name || draft.name === target?.name"
+        >
+          保存名称
+        </button>
+        <button
+          v-else
+          class="primary"
+          :disabled="busy || (connected && !draft.model)"
+        >
           {{
             busy
               ? "处理中…"
-              : modal === "create"
-                ? "保存配置并设置密钥"
-                : modal === "edit"
-                  ? "保存修改"
-                  : modal === "key"
-                    ? "加密保存并解锁"
-                    : modal === "unlock"
-                      ? "解锁"
-                      : "确认测试"
+              : modal === "test"
+                ? "确认测试"
+                : connected
+                  ? "验证并保存"
+                  : "连接"
           }}
         </button>
       </form>
@@ -499,6 +602,31 @@ function act() {
   </main>
 </template>
 <style scoped>
+.edit-grid {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px 16px;
+}
+.edit-grid > :is(p, small, button, label:nth-of-type(5)) {
+  grid-column: 1 / -1;
+  margin: 0;
+}
+.edit-grid > .explain {
+  grid-row: 3;
+}
+.edit-grid > label {
+  align-content: start;
+}
+.edit-grid :is(input, select) {
+  height: 40px;
+}
+@media (max-width: 600px) {
+  .edit-grid > .explain {
+    grid-row: auto;
+  }
+  .edit-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
 .settings-grid {
   display: grid;
   grid-template-columns: minmax(0, 1.5fr) minmax(270px, 1fr);
@@ -512,8 +640,7 @@ function act() {
   min-width: 0;
 }
 h2,
-.key-actions,
-.key-actions span {
+.key-actions {
   display: flex;
   align-items: center;
   gap: 9px;
@@ -550,28 +677,60 @@ small {
 .explain {
   margin: 12px 0 18px;
 }
+article:first-of-type {
+  margin-top: 12px;
+}
 article {
-  padding: 24px 0;
+  display: flex;
+  align-items: flex-end;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  padding: 12px 0;
   border-bottom: 1px solid var(--line);
   overflow-wrap: anywhere;
+}
+.profile-info {
+  flex: 1 1 160px;
+  min-width: 0;
+}
+.profile-info .heading {
+  justify-content: flex-start;
+  gap: 4px 10px;
 }
 article strong {
   font-size: 16px;
 }
 article p {
-  margin-top: 8px;
+  margin-top: 2px;
 }
 .key-actions {
   gap: 16px;
   flex-wrap: wrap;
-  margin-top: 18px;
+  margin-left: auto;
   font-size: 13px;
 }
-.key-actions span {
-  margin-right: auto;
+.key-actions button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  min-height: 32px;
+  white-space: nowrap;
+}
+.key-actions {
+  justify-content: flex-end;
+}
+@media (max-width: 480px) {
+  .key-actions {
+    width: 100%;
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 6px 12px;
+  }
 }
 .key-actions svg {
   width: 14px;
+  height: 14px;
 }
 details {
   border-block: 1px solid var(--line);

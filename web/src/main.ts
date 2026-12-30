@@ -22,6 +22,7 @@ const router = createRouter({
     { path: "/demo/settings", component: Library },
     { path: "/search", component: Library },
     { path: "/settings", component: Library },
+    { path: "/tasks", component: Library },
     { path: "/library", component: Library },
     { path: "/projects/:id", component: Library },
     { path: "/:pathMatch(.*)*", redirect: "/" },
@@ -29,7 +30,7 @@ const router = createRouter({
 })
 router.beforeEach((to) => {
   if (
-    (["/library", "/search", "/settings"].includes(to.path) ||
+    (["/library", "/search", "/settings", "/tasks"].includes(to.path) ||
       to.path.startsWith("/projects/")) &&
     !sessionStorage.getItem("session")
   )

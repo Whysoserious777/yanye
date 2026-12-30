@@ -41,49 +41,21 @@ export function publicLink(url?: string | null) {
 export function host(url: string) {
   return publicLink(url) ? new URL(url).host : ""
 }
-export const readSettings = async () =>
-  (await api.get<Settings>("/models")).data
-
-// 原始密钥只在当前页面内存中存活，不经过 Pinia、缓存或通用错误拦截器。
-const memory = new Map<string, string>()
-const epoch = ref(0)
-const maxIdle = 30 * 60 * 1000
-let last = Date.now(),
-  timer = 0
+const available = ref(new Set<string>())
 export function lockAll() {
-  memory.clear()
-  epoch.value++
-  window.clearTimeout(timer)
+  available.value.clear()
 }
-function expire() {
-  if (Date.now() - last >= maxIdle) lockAll()
-  else if (memory.size)
-    timer = window.setTimeout(expire, maxIdle - (Date.now() - last))
-}
-function check() {
-  if (memory.size && Date.now() - last >= maxIdle) lockAll()
-}
-for (const event of [
-  "pointerdown",
-  "pointermove",
-  "keydown",
-  "wheel",
-  "touchstart",
-  "input",
-]) {
-  window.addEventListener(
-    event,
-    (e) => {
-      if (!e.isTrusted) return
-      check()
-      last = Date.now()
-    },
-    { passive: true, capture: true },
+export async function readSettings(user: string) {
+  const settings = (await api.get<Settings>("/models")).data
+  await Promise.all(
+    settings.items.map(async (p) => {
+      const id = binding(user, p)
+      if (await configured(user, p).catch(() => false)) available.value.add(id)
+      else available.value.delete(id)
+    }),
   )
+  return settings
 }
-document.addEventListener("visibilitychange", check)
-window.addEventListener("focus", check)
-window.addEventListener("pagehide", lockAll)
 function binding(user: string, p: Profile) {
   return JSON.stringify([
     location.origin,
@@ -94,25 +66,27 @@ function binding(user: string, p: Profile) {
     p.model,
   ])
 }
-export function unlocked(user: string, p: Profile) {
-  check()
-  return epoch.value >= 0 && memory.has(binding(user, p))
+export function hasKey(user: string, p: Profile) {
+  return available.value.has(binding(user, p))
 }
 type RecordData = {
-  salt: Uint8Array<ArrayBuffer>
+  key: CryptoKey
   iv: Uint8Array<ArrayBuffer>
   cipher: ArrayBuffer
 }
 function record(id: string, value?: RecordData, remove = false) {
   return new Promise<RecordData | undefined>((resolve, reject) => {
     const fail = () =>
-      reject(new Error("无法访问本机密钥，请检查浏览器存储权限"))
+      reject(new Error("无法访问 API Key，请检查浏览器存储权限"))
     const open = indexedDB.open("yanye-models", 1)
     open.onupgradeneeded = () => open.result.createObjectStore("keys")
     open.onerror = fail
     open.onsuccess = () => {
       const db = open.result
-      const tx = db.transaction("keys", value || remove ? "readwrite" : "readonly")
+      const tx = db.transaction(
+        "keys",
+        value || remove ? "readwrite" : "readonly",
+      )
       const store = tx.objectStore("keys")
       const req = remove
         ? store.delete(id)
@@ -126,76 +100,29 @@ function record(id: string, value?: RecordData, remove = false) {
   })
 }
 export async function configured(user: string, p: Profile) {
-  return Boolean(await record(binding(user, p)))
+  return Boolean((await record(binding(user, p)))?.key)
 }
 export async function forgetKey(user: string, p: Profile) {
   const id = binding(user, p)
-  memory.delete(id)
-  if (!memory.size) window.clearTimeout(timer)
-  epoch.value++
+  available.value.delete(id)
   await record(id, undefined, true)
 }
 const encoder = new TextEncoder()
-export async function openKey(
-  user: string,
-  p: Profile,
-  phrase: string,
-  secret?: string,
-) {
-  if (!crypto.subtle) throw new Error("本机加密需使用 HTTPS 或 localhost")
-  const generation = epoch.value
-  const keyId = binding(user, p)
-  const box = secret
-    ? {
-        salt: crypto.getRandomValues(new Uint8Array(16)),
-        iv: crypto.getRandomValues(new Uint8Array(12)),
-        cipher: new ArrayBuffer(0),
-      }
-    : await record(keyId)
-  if (!box) throw new Error("本机尚未设置此密钥")
-  const root = await crypto.subtle.importKey(
-    "raw",
-    encoder.encode(phrase),
-    "PBKDF2",
-    false,
-    ["deriveKey"],
-  )
-  const key = await crypto.subtle.deriveKey(
-    { name: "PBKDF2", salt: box.salt, hash: "SHA-256", iterations: 600000 },
-    root,
+export async function saveKey(user: string, p: Profile, secret: string) {
+  const id = binding(user, p)
+  const key = await crypto.subtle.generateKey(
     { name: "AES-GCM", length: 256 },
     false,
     ["encrypt", "decrypt"],
   )
-  const algorithm = {
-    name: "AES-GCM",
-    iv: box.iv,
-    additionalData: encoder.encode(keyId),
-  }
-  if (secret) {
-    if (!/^[!-~]+$/.test(secret))
-      throw new Error("请检查 API Key 是否含空格或特殊字符")
-    box.cipher = await crypto.subtle.encrypt(
-      algorithm,
-      key,
-      encoder.encode(secret),
-    )
-    await record(keyId, box)
-  } else {
-    try {
-      secret = new TextDecoder().decode(
-        await crypto.subtle.decrypt(algorithm, key, box.cipher),
-      )
-    } catch {
-      throw new Error("本机口令不正确或密钥已失效，请重试或重新设置")
-    }
-  }
-  if (generation !== epoch.value) throw new Error("已锁定，请重新解锁")
-  last = Date.now()
-  memory.set(keyId, secret)
-  epoch.value++
-  window.clearTimeout(timer)
-  expire()
+  const iv = crypto.getRandomValues(new Uint8Array(12))
+  const cipher = await crypto.subtle.encrypt(
+    { name: "AES-GCM", iv, additionalData: encoder.encode(id) },
+    key,
+    encoder.encode(secret),
+  )
+  await record(id, { key, iv, cipher })
+  available.value.add(id)
 }
 
 export async function withModel<T>(
@@ -203,20 +130,49 @@ export async function withModel<T>(
   p: Profile,
   path: string,
   payload: unknown,
+  timeoutMs = 90000,
 ): Promise<T> {
-  check()
-  const key = memory.get(binding(user, p))
-  if (!key) throw new Error("请先在模型设置中解锁本机密钥")
+  const id = binding(user, p)
+  const session = sessionStorage.getItem("session")
+  const box = await record(id)
+  if (!box?.key) throw new Error("请先在模型设置中填写 API Key")
+  let key: string
+  try {
+    key = new TextDecoder().decode(
+      await crypto.subtle.decrypt(
+        { name: "AES-GCM", iv: box.iv, additionalData: encoder.encode(id) },
+        box.key,
+        box.cipher,
+      ),
+    )
+  } catch {
+    throw new Error("无法读取 API Key，请重新填写")
+  }
+  if (!session || session !== sessionStorage.getItem("session"))
+    throw new Error("登录状态已变化，请重试")
+  return requestModel<T>(key, path, payload, "POST", timeoutMs)
+}
+
+export async function requestModel<T>(
+  key: string,
+  path: string,
+  payload: unknown,
+  method = "POST",
+  timeoutMs = 90000,
+): Promise<T> {
+  if (!crypto.subtle) throw new Error("请通过 HTTPS 或 localhost 访问")
+  if (!/^[!-~]+$/.test(key) || key.length > 4096)
+    throw new Error("请检查 API Key 是否为空或包含空格、特殊字符")
   const url = new URL(api.getUri({ url: path }), location.origin)
   if (url.origin !== location.origin && url.protocol !== "https:")
     throw new Error("请通过安全连接访问 API")
   let response: Response
   try {
     response = await fetch(url, {
-      method: "POST",
+      method,
       redirect: "error",
       cache: "no-store",
-      signal: AbortSignal.timeout(90000),
+      signal: AbortSignal.timeout(timeoutMs),
       headers: {
         "Content-Type": "application/json",
         Authorization: "Bearer " + sessionStorage.getItem("session"),
@@ -225,6 +181,8 @@ export async function withModel<T>(
       body: JSON.stringify(payload),
     })
   } catch {
+    if (path === "/models/discover")
+      throw new Error("连接失败，请检查网络和服务地址")
     throw new Error("未收到有效回复，已发请求可能已计费，请先核对用量")
   }
   if (response.status === 401) {
@@ -234,7 +192,13 @@ export async function withModel<T>(
     throw new Error("请重新登录")
   }
   const body = await response.json().catch(() => null)
-  if (!response.ok || !body)
-    throw new Error(body?.message || "调用未完成，请检查服务商和模型设置")
+  if (!response.ok || !body) {
+    const error = new Error(
+      body?.message || "调用未完成，请检查服务商和模型设置",
+    ) as Error & { code?: string }
+    // 保留业务错误码，供调用方区分费用/解析授权确认与普通失败。
+    if (body?.code) error.code = String(body.code)
+    throw error
+  }
   return body
 }

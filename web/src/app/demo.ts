@@ -98,7 +98,7 @@ export function initDemo(db: ReturnType<typeof useLibrary>) {
         year,
         project_ids,
         size_bytes,
-        version_count: size ? 1 : 0,
+        parse_state: "idle",
         current_version_id,
         created_at,
         updated_at: created_at,

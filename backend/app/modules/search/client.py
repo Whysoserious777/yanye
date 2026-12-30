@@ -20,7 +20,9 @@ def agent_search(args):
         "params": {"message": message},
     }
     conn = http.client.HTTPConnection(
-        "127.0.0.1", int(os.getenv("SEARCH_AGENT_PORT", "8100")), timeout=50
+        os.getenv("SEARCH_AGENT_HOST", "127.0.0.1"),
+        int(os.getenv("SEARCH_AGENT_PORT", "8100")),
+        timeout=50,
     )
     try:
         conn.request(

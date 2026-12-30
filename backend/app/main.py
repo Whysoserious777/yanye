@@ -54,7 +54,7 @@ async def http_error(request, exc):
 async def validation_error(request, exc):
     fields = [str(i["loc"][-1]) for i in exc.errors() if i["loc"]]
     message = (
-        "密码长度应为 15 至 64 个字符"
+        "密码长度应为 8 至 16 个字符"
         if any("password" in f for f in fields)
         else "请检查输入参数"
     )

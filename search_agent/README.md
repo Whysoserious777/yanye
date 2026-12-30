@@ -1,6 +1,6 @@
 # 研页独立检索 Agent
 
-主应用把检索条件提交给本机 Agent。Agent 启动时发现并复用一个只读 MCP 子进程，并行查询 OpenAlex 与 arXiv。无需数据库、用户模型凭据或论文库访问参数。
+主应用把检索条件提交给独立 Agent。Agent 启动时发现并复用一个只读 MCP 子进程，并行查询 OpenAlex 与 arXiv。无需数据库、用户模型凭据或论文库访问参数。
 
 ## 启动
 
@@ -13,7 +13,11 @@ Set-Location search_agent
 .venv/Scripts/python.exe -m agent
 ```
 
-默认监听 `127.0.0.1:8100`。如需改端口，将主应用和 Agent 的 `SEARCH_AGENT_PORT` 设成相同的值。仅在本机运行，不对外开放。可通过环境变量 `OPENALEX_API_KEY` 设置平台检索凭据。启动前设置 `SEARCH_MCP_FIXTURE=1` 会改用离线虚构题录。模型密钥和用户数据不应放入此进程的环境变量。
+默认监听 `127.0.0.1:8100`。如需改端口，将主应用和 Agent 的 `SEARCH_AGENT_PORT` 设成相同的值。此启动方式仅在本机监听。可通过环境变量 `OPENALEX_API_KEY` 设置平台检索凭据。启动前设置 `SEARCH_MCP_FIXTURE=1` 会改用离线虚构题录。模型密钥和用户数据不应放入此进程的环境变量。
+
+## ECS 试运行
+
+Compose 由 `agent` 容器运行 Uvicorn 并启动 MCP。API 通过 `SEARCH_AGENT_HOST=agent` 在 search 网络内访问 8100，宿主机不发布该端口。无需再从 Windows 启动 Agent。检查方式见[部署说明](../deploy/README.md)。
 
 ## 协议与边界
 

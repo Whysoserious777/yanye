@@ -128,19 +128,17 @@ def test_short_model_key_not_treated_as_reflection(api, monkeypatch):
 
     def reply(url, limit, **kwargs):
         key = kwargs["key"]
-        if key == "a":
+        if json.loads(kwargs["data"])["messages"][0]["content"] == "Reply with OK.":
+            content = "OK"
+        elif key == "a":
             content = '{"query":"review","year_range":[2020,null],"language":"en"}'
-        elif key == echo_key:
-            content = (
-                '{"query":"'
-                + echo_key
-                + '","year_range":[2020,null],"language":"en"}'
+        elif key in (echo_key, "test-key", "query"):
+            content = json.dumps(
+                {"query": key, "year_range": [2020, None], "language": "en"}
             )
         else:
             content = "OK"
-        return json.dumps(
-            {"choices": [{"message": {"content": content}}]}
-        ).encode()
+        return json.dumps({"choices": [{"message": {"content": content}}]}).encode()
 
     monkeypatch.setattr(outbound, "request", reply)
     success(
@@ -171,6 +169,8 @@ def test_short_model_key_not_treated_as_reflection(api, monkeypatch):
     }
     for key, status, accepted in [
         ("a", 200, True),
+        ("test-key", 502, False),
+        ("query", 502, False),
         (echo_key, 502, False),
     ]:
         preview = success(api.post("search/preview", json=body, headers=owner))
@@ -224,7 +224,9 @@ def test_deepseek_payload_and_truncated_output(api, monkeypatch):
                 json={
                     "name": provider,
                     "provider": provider,
-                    "base_url": "https://example.com/v1",
+                    "base_url": "https://api.deepseek.com/v1"
+                    if provider == "deepseek"
+                    else "https://example.com/v1",
                     "model": model,
                 },
             )

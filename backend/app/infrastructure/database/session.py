@@ -30,3 +30,10 @@ def check_database():
     with engine.connect() as conn:
         conn.execute(text("SELECT 1 FROM account LIMIT 1"))
         conn.execute(text("SELECT 1 FROM model_profile LIMIT 1"))
+        conn.execute(text("SELECT 1 FROM job LIMIT 1"))
+        conn.execute(text("SELECT 1 FROM job_step LIMIT 1"))
+        conn.execute(text("SELECT 1 FROM parse_run LIMIT 1"))
+        conn.execute(text("SELECT 1 FROM translation LIMIT 1"))
+        conn.execute(text("SELECT 1 FROM short_operation LIMIT 1"))
+        conn.execute(text("SELECT 1 FROM evidence LIMIT 1"))
+        conn.execute(text("SELECT 1 FROM pending_pdf_removal LIMIT 1"))

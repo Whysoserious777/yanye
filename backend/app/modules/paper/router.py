@@ -20,7 +20,7 @@ router = APIRouter(tags=["论文管理"])
 
 # 同时接受仅题录 JSON 和带原件的表单，显式描述动态解析的请求体。
 def upload_schema(version=False):
-    fields = {} if version else Metadata.model_json_schema()["properties"]
+    fields = Metadata.model_json_schema()["properties"]
     fields["file"] = {"type": "string", "format": "binary", "description": "PDF 原件"}
     form = {"type": "object", "properties": fields}
     if version:
@@ -74,11 +74,6 @@ def paper_detail(paper_id: UUID, user: User, db: Db):
     return service.paper_detail(paper_id, user, db)
 
 
-@router.get("/papers/{paper_id}/versions", summary="查看历史版本")
-def versions(paper_id: UUID, user: User, db: Db, page: Pagination):
-    return service.versions(paper_id, user, db, page)
-
-
 @router.get("/versions/{version_id}/file", summary="阅读指定版本的原文")
 def read_file(version_id: UUID, user: User, db: Db):
     return FileResponse(
@@ -108,7 +103,12 @@ def edit_paper(paper_id: UUID, meta: Metadata, user: User, db: Db):
     "/papers/{paper_id}/versions",
     status_code=201,
     openapi_extra=upload_schema(True),
-    summary="上传新版本",
+    summary="为无全文的论文补传 PDF",
 )
 def add_version(paper_id: UUID, user: User, db: Db, data: Upload):
     return service.add_version(paper_id, user, db, data)
+
+
+@router.delete("/papers/{paper_id}", summary="删除论文及其解析数据")
+def delete_paper(paper_id: UUID, user: User, db: Db):
+    return service.delete_paper(paper_id, user, db)

@@ -17,6 +17,7 @@ from app.modules.llm.schema import (
     Operation,
     ProfileData,
     Rating,
+    ReadingAnswer,
     Role,
     Settings,
     Version,
@@ -25,7 +26,8 @@ from app.modules.search.schema import Query
 from app.modules.user.model import Account
 from app.modules.user.service import lock_owner
 
-from . import repository
+from . import gateway, repository
+from .providers.factory import get_provider
 
 
 def view(profile):
@@ -72,20 +74,42 @@ def bind(role: Role, data: dict[str, UUID | None], user: Account, db: Session):
 
 def profile_fields(data):
     try:
-        outbound.validate_url(data.base_url, base=True)
+        get_provider(data.provider).endpoint(data.base_url)
     except outbound.ExternalError as exc:
         fail(422, exc.code, exc.message)
     return {**data.model_dump(), "base_url": data.base_url.rstrip("/")}
 
 
-def create(data: ProfileData, user: Account, db: Session):
-    profile = ModelProfile(owner_id=user.id, **profile_fields(data))
+def discover(data, key):
+    try:
+        return {"models": gateway.list_models(data.provider, data.base_url, key)}
+    except outbound.ExternalError as exc:
+        if exc.code == "NO_CATALOG":
+            return {"models": [], "manual": True}
+        fail(502 if exc.code != "INVALID_ADDRESS" else 422, exc.code, exc.message)
+    except (ValueError, KeyError, TypeError, RecursionError):
+        fail(502, "INVALID_CATALOG", "模型列表格式异常，请检查服务地址与兼容协议")
+
+
+def verify_draft(db, user, fields, key):
+    if key:
+        if len(key) >= 4 and any(key in fields[k] for k in ("name", "model", "base_url")):
+            fail(422, "INVALID_PROFILE", "请勿将 API Key 填入配置资料")
+        draft = ModelProfile(owner_id=user.id, **fields)
+        db.commit()
+        invoke(db, draft, "test", key, "Reply with OK.", 32)
+
+
+def create(data: ProfileData, user: Account, db: Session, key=None):
+    fields = profile_fields(data)
+    verify_draft(db, user, fields, key)
+    profile = ModelProfile(owner_id=user.id, tested=bool(key), **fields)
     add(db, profile)
     db.commit()
     return view(profile)
 
 
-def edit(pid: UUID, data: Edit, user: Account, db: Session):
+def editable(pid, data, user, db):
     lock_owner(db, user.id)
     profile = owned(db, user, ModelProfile, pid)
     settings = preferences(db, user)
@@ -93,10 +117,31 @@ def edit(pid: UUID, data: Edit, user: Account, db: Session):
         fail(409, "PROFILE_IN_USE", "请另存新配置，测试通过后切换")
     if profile.revision != data.revision:
         fail(409, "STALE_PROFILE", "配置已更新，请刷新")
-    for key, value in profile_fields(data).items():
-        setattr(profile, key, value)
+    return profile
+
+
+def rename(pid, data, user, db):
+    profile = editable(pid, data, user, db)
+    if profile.name != data.previous_name:
+        fail(409, "STALE_PROFILE", "配置名称已更新，请刷新")
+    # 显示名称不影响模型连接，保留原凭据绑定和测试结果。
+    profile.name = data.name
+    db.commit()
+    return view(profile)
+
+
+def edit(pid: UUID, data: Edit, user: Account, db: Session, key=None):
+    profile = editable(pid, data, user, db)
+    fields = profile_fields(data)
+    if key:
+        verify_draft(db, user, fields, key)
+        # 网络测试期间不持有账号锁，提交前重新验证绑定与版本。
+        db.expire_all()
+        profile = editable(pid, data, user, db)
+    for field, value in fields.items():
+        setattr(profile, field, value)
     profile.revision += 1
-    profile.tested = False
+    profile.tested = bool(key)
     db.commit()
     return view(profile)
 
@@ -115,36 +160,33 @@ def remove(pid: UUID, revision: int, user: Account, db: Session):
 
 
 def invoke(db, profile, operation, key, prompt, maximum, count=0):
-    request_data = {
-        "model": profile.model,
-        "messages": [{"role": "user", "content": prompt}],
-        "max_tokens": maximum,
-        "stream": False,
-    }
-    if profile.provider == "deepseek":
-        # DeepSeek 当前模型默认思考，会先输出 reasoning_content 并占用 max_tokens；
-        # 这里的扩词和筛选只需短 JSON，关闭思考可避免答案为空或额度不足。
-        request_data["thinking"] = {"type": "disabled"}
-    payload = json.dumps(request_data, ensure_ascii=False).encode()
     start = monotonic()
     status = "ok"
     tokens = None
     try:
-        raw = outbound.request(
-            profile.base_url + "/chat/completions", 2000000, data=payload, key=key
+        response = gateway.chat(
+            profile=profile,
+            api_key=key,
+            messages=[{"role": "user", "content": prompt}],
+            max_tokens=maximum,
+            **({"translation":True} if operation=="translate" else {}),
+            **({"timeout": 180} if operation in ("summary", "ask") else {}),
         )
-        response = json.loads(raw)
-        usage = (response.get("usage") or {}).get("total_tokens")
-        if type(usage) is int and 0 <= usage < 2**63:
-            tokens = usage
-        choice = response["choices"][0]
-        if choice.get("finish_reason") == "length":
+        tokens = response.total_tokens
+        if response.finish_reason == "length":
             status = "OUTPUT_TRUNCATED"
-            fail(502, status, "模型输出达到上限，请关闭深度思考或提高输出限额后重试")
-        content = choice["message"]["content"]
-        if not isinstance(content, str) or not content.strip():
-            raise ValueError
+            if operation == "translate":
+                gateway.check_echo(response.content,key)
+                return response.content, True
+            fail(502, status, "模型输出达到上限，请尝试支持短回答的非思考模型")
+        content = response.content
+        if operation == "translate":
+            gateway.check_echo(content, key)
+            if not content.strip() or "\x00" in content:
+                raise ValueError
+            return content.strip(), False
         if operation == "test":
+            gateway.check_echo(content, key)
             return None
         content = (
             content.strip()
@@ -154,9 +196,8 @@ def invoke(db, profile, operation, key, prompt, maximum, count=0):
             .strip()
         )
         result = json.loads(content)
-        # 只拦截服务商回显的完整凭据，避免把恰好出现在字段名中的短密钥误判为回显。
-        if len(key) >= 16 and key in json.dumps(result, ensure_ascii=False):
-            raise ValueError
+        # 先解码 JSON，避免转义字符掩盖密钥。
+        gateway.check_echo(result, key)
         return validate_result(operation, result, count)
     except outbound.ExternalError as exc:
         status = exc.code
@@ -303,6 +344,12 @@ def validate_result(kind, output, count):
             return Query.model_validate(output).model_dump(
                 include={"query", "year_range", "language"}
             )
+        if kind in ("summary", "ask"):
+            item = ReadingAnswer.model_validate(output)
+            data = item.model_dump()
+            if kind == "ask":
+                data["sufficient"] = bool(item.sufficient)
+            return data
         rows = [Rating.model_validate(row) for row in output["items"]]
         if sorted(row.index for row in rows) != list(range(count)):
             raise ValueError

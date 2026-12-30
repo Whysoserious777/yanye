@@ -17,7 +17,8 @@ export type Paper = {
   year?: number
   doi?: string
   current_version_id?: string
-  version_count: number
+  parse_state?: string
+  venue?: string
   size_bytes: number
   project_ids: string[]
   links?: string[]
@@ -34,7 +35,10 @@ export type Version = {
   filename: string
   created_at: string
 }
-export type Metadata = Pick<Paper, "title" | "authors" | "year" | "doi">
+export type Metadata = Pick<
+  Paper,
+  "title" | "authors" | "year" | "doi" | "abstract" | "venue"
+>
 export const api = axios.create({
   baseURL: import.meta.env.VITE_API_BASE || "/api/v1",
   timeout: 45000,
@@ -58,6 +62,13 @@ export function errorText(error: unknown) {
   if (axios.isAxiosError(error))
     return error.response?.data?.message || "请求失败，请检查服务状态后重试"
   return error instanceof Error ? error.message : "操作未完成，请重试"
+}
+export function errorCode(error: unknown) {
+  if (axios.isAxiosError(error))
+    return String(error.response?.data?.code || "")
+  if (error && typeof error === "object" && "code" in error)
+    return String((error as { code?: unknown }).code || "")
+  return ""
 }
 export const mb = (size: number) => +(size / 1000000).toFixed(2) + " MB"
 export const now = () => new Date().toISOString()
@@ -113,11 +124,40 @@ export const useLibrary = defineStore("library", {
           JSON.stringify(this.recent),
         )
     },
+    async deletePaper(paper: Paper) {
+      let pending = false
+      if (!this.demo) {
+        const { data } = await api.delete<{ cleanup_pending: boolean }>(
+          "/papers/" + paper.id,
+        )
+        pending = data.cleanup_pending
+      } else {
+        if (paper.current_version_id)
+          this.files.delete(paper.current_version_id)
+        this.versions = this.versions.filter((v) => v.paper_id !== paper.id)
+        if (this.user)
+          this.user.used_bytes = Math.max(
+            0,
+            this.user.used_bytes - paper.size_bytes,
+          )
+      }
+      this.papers = this.papers.filter((p) => p.id !== paper.id)
+      this.recent = this.recent.filter((id) => id !== paper.id)
+      if (!this.demo && this.user) {
+        sessionStorage.setItem(
+          "recent-" + this.user.id,
+          JSON.stringify(this.recent),
+        )
+        await this.reload()
+      }
+      return pending
+    },
     async save(meta: Metadata, file?: File, paper?: Paper) {
+      if (file && paper?.current_version_id) throw new Error("该论文已有全文")
       if (!this.demo) {
         const body = new FormData()
         if (file) body.set("file", file)
-        if (!paper)
+        if (file)
           Object.entries(meta).forEach(([k, v]) => {
             if (v) body.set(k, String(v))
           })
@@ -139,7 +179,7 @@ export const useLibrary = defineStore("library", {
       const item: Paper = paper || {
         id: crypto.randomUUID(),
         ...meta,
-        version_count: 0,
+        parse_state: "idle",
         size_bytes: 0,
         project_ids: [],
         created_at: now(),
@@ -155,11 +195,11 @@ export const useLibrary = defineStore("library", {
         this.files.set(id, file)
         item.size_bytes = file.size
         item.current_version_id = id
-        item.version_count++
+        Object.assign(item, meta)
         this.versions.unshift({
           id,
           paper_id: item.id,
-          version_no: item.version_count,
+          version_no: 1,
           size_bytes: file.size,
           filename: file.name,
           created_at: now(),

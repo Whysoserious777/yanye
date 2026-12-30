@@ -74,7 +74,10 @@ def smoke(page, base):
             "used_bytes": 0,
             "limit_bytes": 500000000,
         },
+        "jobs":{"items":[],"unread":0},
+        "me/mineru":{},
         "models": settings,
+        "models/discover": {"models":["mock"]},
         "models/test/test": profile,
         "models/settings": settings,
         "papers": {"items": []},
@@ -107,7 +110,7 @@ def smoke(page, base):
         path = urlparse(route.request.url).path.split("/api/v1/")[1]
         calls.append(path)
         secret = route.request.headers.get("x-model-key")
-        if path in ("models/test/test", "search/screen", "search/expand"):
+        if path in ("models/discover", "models/test/test", "search/screen", "search/expand"):
             assert secret == "mock-credential"
         else:
             assert secret is None
@@ -120,18 +123,51 @@ def smoke(page, base):
     def click(text):
         page.get_by_role("button", name=text, exact=True).first.click()
 
-    click("设置密钥")
+    click("新建配置")
+    dialog = page.get_by_role("dialog")
+    dialog.locator("select").first.select_option("custom")
+    dialog.get_by_label("服务地址").fill("https://example.org/v1")
+    dialog.get_by_label("API Key").fill("mock-credential")
+    expect(dialog.get_by_label("选择模型")).to_have_count(0)
+    click("连接")
+    dialog.get_by_label("选择模型").select_option("mock")
+    dialog.get_by_label("服务地址").fill("https://example.org/v2")
+    expect(dialog.get_by_label("API Key")).to_have_value("")
+    expect(dialog.get_by_label("选择模型")).to_have_count(0)
+    page.keyboard.press("Escape")
+    expect(dialog).to_be_hidden()
+    click("填写 API Key")
     page.get_by_label("API Key").fill("mock-credential")
-    page.get_by_placeholder("至少 10 个字符").fill("test-passphrase")
-    click("加密保存并解锁")
+    click("连接")
+    click("验证并保存")
+    expect(page.get_by_role("button", name="更换 API Key", exact=True)).to_be_visible()
+    page.reload()
+    expect(page.get_by_role("button", name="更换 API Key", exact=True)).to_be_visible()
     click("测试连接")
     click("确认测试")
-    expect(page.get_by_text("连接成功", exact=False)).to_be_visible()
-    page.reload()
-    click("解锁")
-    page.get_by_placeholder("至少 10 个字符").fill("test-passphrase")
-    page.get_by_role("dialog").get_by_role("button", name="解锁", exact=True).click()
-    expect(page.get_by_text("已解锁", exact=True)).to_be_visible()
+    toast = page.get_by_text("测试已通过", exact=True)
+    expect(toast).to_be_visible()
+    expect(toast).to_be_hidden(timeout=5000)
+    card = page.locator("main.preferences article")
+    expect(card).not_to_contain_text("https://")
+    expect(card).not_to_contain_text("已保存 API Key")
+    for width in (934, 375, 1340):
+        page.set_viewport_size({"width":width,"height":974})
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+        buttons = card.locator(".key-actions button")
+        boxes = [b.bounding_box() for b in buttons.all()]
+        assert boxes[2]["y"] == boxes[3]["y"]
+        if width == 934:
+            left = card.locator(".profile-info").bounding_box()
+            right = card.locator(".key-actions").bounding_box()
+            assert abs(left["y"] + left["height"] - right["y"] - right["height"]) < 1
+            heading = page.locator(".settings-grid > section > .heading").bounding_box()
+            assert abs(card.bounding_box()["y"] - heading["y"] - heading["height"] - 12) < 1
+            print("934px card height",card.bounding_box()["height"])
+            assert card.bounding_box()["height"] < 100
+        for i in (2,3):
+            icon = buttons.nth(i).locator("svg").bounding_box()
+            assert abs(icon["y"]+icon["height"]/2-boxes[i]["y"]-boxes[i]["height"]/2)<1
     click("返回论文检索")
     page.get_by_label("检索关键词").fill("test")
     click("搜索")
@@ -155,6 +191,31 @@ def smoke(page, base):
     click("重新搜索")
     expect(page.locator("article")).to_have_count(1)
     assert calls.count("search/expand") == 1 and calls.count("search") == 3
+    # 延迟预览，确保切走再回来也不会自动发起付费调用。
+    held = []
+    page.route("**/api/v1/search/preview", lambda route: held.append(route))
+    click("智能检索")
+    page.get_by_label("研究问题").fill("延迟返回")
+    with page.expect_request("**/api/v1/search/preview"):
+        click("扩词并搜索")
+    click("模型设置")
+    click("返回论文检索")
+    expect(page.get_by_label("研究问题")).to_be_visible()
+    held.pop().fulfill(json={**fixtures["search/preview"], "requires_confirmation": False})
+    expect(page.get_by_role("button", name="扩词并搜索")).to_be_enabled()
+    assert calls.count("search/expand") == 1
+    # 已发出的调用应在缓存页面中完成。
+    page.unroute("**/api/v1/search/preview")
+    page.route("**/api/v1/search/expand", lambda route: held.append(route))
+    click("扩词并搜索")
+    with page.expect_request("**/api/v1/search/expand"):
+        click("确认调用")
+    click("模型设置")
+    expect(page.get_by_text("调用偏好")).to_be_visible()
+    with page.expect_request("**/api/v1/search"):
+        held.pop().fulfill(json={**fixtures["search/expand"], "query": "cached"})
+    click("返回论文检索")
+    expect(page.get_by_label("检索关键词")).to_have_value("cached")
     assert not errors, errors
     print("PASS")
 

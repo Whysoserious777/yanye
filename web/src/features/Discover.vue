@@ -27,7 +27,7 @@ import {
   readSettings,
   publicLink,
   host,
-  unlocked,
+  hasKey,
   withModel,
   type Profile,
   type Saved,
@@ -99,7 +99,7 @@ const adding = ref(""),
   modelError = ref(""),
   modelBusy = ref(false),
   lastEstimate = ref<Estimate>()
-const enabled = computed(() => profile.value && unlocked(user, profile.value))
+const enabled = computed(() => profile.value && hasKey(user, profile.value))
 const preview = ref<{
   payload: Payload
   estimate: Estimate
@@ -125,22 +125,25 @@ const incomplete = computed(
   () => results.value?.statuses.some((x) => x.status !== "ok") ?? false,
 )
 let serial = 0,
+  activation = 0,
   live = true,
   alive = true
 onActivated(async () => {
   live = true
+  const current = ++activation
   if (db.demo) {
     if (!results.value) search()
     return
   }
   profile.value = undefined
-  modelError.value = ""
+  if (!modelBusy.value && !lastEstimate.value) modelError.value = ""
   try {
-    const data = await readSettings()
+    const data = await readSettings(user)
+    if (!live || current !== activation) return
     const id = data.bindings.search || data.main_profile_id
     profile.value = data.items.find((p) => p.id === id && p.tested)
   } catch (e) {
-    modelError.value = errorText(e)
+    if (live && current === activation) modelError.value = errorText(e)
   }
 })
 onDeactivated(() => {
@@ -203,10 +206,11 @@ function clearPreview() {
   confirming.value = false
 }
 async function prepare(kind: Payload["kind"]) {
-  if (running.value) return
+  if (!live || running.value) return
+  const current = activation
   const model = profile.value
   if (!enabled.value || !model) {
-    modelError.value = "请先在模型设置中指定并解锁模型。已保留当前选择。"
+    modelError.value = "请先在模型设置中指定模型并填写 API Key。已保留当前选择。"
     return
   }
   const query = (
@@ -228,7 +232,8 @@ async function prepare(kind: Payload["kind"]) {
   }
   try {
     const { data } = await api.post<Estimate>("/search/preview", payload)
-    if (!alive) return
+    // 离开过页面的预览失效，已经发出的付费请求仍由缓存页面接收。
+    if (!live || current !== activation) return
     preview.value = {
       payload,
       estimate: data,
@@ -236,7 +241,7 @@ async function prepare(kind: Payload["kind"]) {
       range: kind === "expand" ? "研究问题与检索条件" : range.value,
     }
   } catch (e) {
-    modelError.value = errorText(e)
+    if (live && current === activation) modelError.value = errorText(e)
   } finally {
     modelBusy.value = false
   }
@@ -247,7 +252,7 @@ function launch() {
   else execute(false)
 }
 async function execute(confirmed: boolean) {
-  if (!preview.value || modelBusy.value || !alive) return
+  if (!preview.value || modelBusy.value || !live || !alive) return
   const { model, payload, estimate } = preview.value
   if (estimate.requires_confirmation && !confirmed) return
   clearPreview()
@@ -393,7 +398,7 @@ function tryTip(tip: string) {
             ? profile.model +
               " · " +
               host(profile.base_url) +
-              (enabled ? "" : " · 待解锁")
+              (enabled ? "" : " · 待填写 API Key")
             : "模型设置"
         }}
       </button>

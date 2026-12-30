@@ -35,7 +35,7 @@ def run(api):
         page.route("**/api/**", redirect)
         page.goto(WEB + "/register")
         name = "页面验收"
-        password = secrets.token_urlsafe(24)
+        password = secrets.token_urlsafe(12)
         page.locator("input").first.fill(name)
         page.locator("input").nth(1).fill(password)
         page.locator("input").nth(2).fill(password)

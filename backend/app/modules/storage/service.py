@@ -1,10 +1,11 @@
 import hashlib
+from datetime import timedelta
 
 from app.core.config import FILE_LIMIT, STORAGE_LIMIT
 from app.core.exceptions import fail
-from app.infrastructure.database.base import new_id
+from app.infrastructure.database.base import new_id, now
 from app.infrastructure.database.repository import add, owned
-from app.infrastructure.storage import pdf_path
+from app.infrastructure.storage import pdf_path, remove_pdf
 from app.modules.storage.model import FileObject
 from app.modules.user.service import lock_owner
 
@@ -65,3 +66,22 @@ def storage(user, db, page):
         "limit_bytes": STORAGE_LIMIT,
         "max_file_bytes": FILE_LIMIT,
     }
+
+
+def release_unused(db, owner, ids):
+    return repository.release_unused(db, owner, ids) if ids else []
+
+
+def cleanup(db, keys=None):
+    # 数据库提交后才操作文件。文件被占用或进程中断时，Worker 可以安全重试。
+    complete = True
+    for item in repository.pending(db, keys):
+        try:
+            remove_pdf(item.owner_id, item.storage_key)
+        except (OSError, ValueError):
+            item.retry_at = now() + timedelta(minutes=1)
+            complete = False
+        else:
+            repository.finish_removal(db, item)
+    db.commit()
+    return complete

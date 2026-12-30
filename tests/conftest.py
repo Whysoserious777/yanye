@@ -98,3 +98,61 @@ def api():
 
         with TestClient(app, base_url="http://testserver/api/v1/") as client:
             yield client
+
+
+def sample():
+    import json
+    from io import BytesIO
+    from zipfile import ZipFile
+
+    buf = BytesIO()
+    with ZipFile(buf, "w") as z:
+        z.writestr(
+            "paper_content_list.json",
+            json.dumps(
+                [
+                    {
+                        "type": "text",
+                        "text": "摘要",
+                        "text_level": 1,
+                        "page_idx": 0,
+                        "bbox": [1, 2, 30, 50],
+                    },
+                    {"type": "text", "text": "双栏正文", "page_idx": 1},
+                    {"type": "text", "text": "无页码"},
+                ]
+            ),
+        )
+    return buf.getvalue()
+
+
+@pytest.fixture
+def paper(api, monkeypatch):
+    from uuid import uuid4
+
+    from app.modules.parsing import mineru
+    from test_stage_one import pdf, signup, success, upload
+
+    auth = signup(api, "parse" + uuid4().hex[:10])
+    sent = []
+
+    def transfer(method, url, body=None, **kwargs):
+        if method == "POST":
+            return b'{"code":0,"data":{"batch_id":"b1","file_urls":["https://example.test/file"]}}'
+        if method == "PUT":
+            sent.append(body)
+            return b""
+        if url.endswith("b1"):
+            return b'{"code":0,"data":{"extract_result":[{"state":"done","full_zip_url":"https://example.test/file"}]}}'
+        return sample()
+
+    monkeypatch.setattr(mineru, "transfer", transfer)
+
+    def create(tag):
+        return (
+            "versions/"
+            + success(upload(api, auth, pdf(tag)))["current_version_id"]
+            + "/parse"
+        )
+
+    return auth, create, sent

@@ -28,4 +28,10 @@ def test_module_boundaries():
                     if layer == "repository":
                         assert node.func.attr not in {"commit", "rollback"}, path
                     if layer == "service":
-                        assert node.func.attr in {"commit", "rollback", "flush"}, path
+                        # expire_all 只刷新会话缓存，供网络调用后重新读取；事务控制仍由服务层负责。
+                        assert node.func.attr in {
+                            "commit",
+                            "rollback",
+                            "flush",
+                            "expire_all",
+                        }, path

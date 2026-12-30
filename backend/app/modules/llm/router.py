@@ -5,7 +5,16 @@ from fastapi import APIRouter, Query, Request
 
 from app.common.dependencies import Db, User
 from app.core.exceptions import fail
-from app.modules.llm.schema import Edit, Operation, ProfileData, Role, Settings, Version
+from app.modules.llm.schema import (
+    Edit,
+    Endpoint,
+    Operation,
+    ProfileData,
+    Rename,
+    Role,
+    Settings,
+    Version,
+)
 
 from . import service
 
@@ -21,8 +30,13 @@ def credential(request):
         or " " in value
         or len(value) > 4096
     ):
-        fail(422, "MODEL_LOCKED", "请先解锁本机密钥")
+        fail(422, "MODEL_LOCKED", "请先填写有效的 API Key")
     return value
+
+
+@router.post("/models/discover", summary="连接服务商并读取模型列表")
+def discover(data: Endpoint, user: User, request: Request):
+    return service.discover(data, credential(request))
 
 
 @router.get("/models", summary="查看模型配置")
@@ -41,13 +55,20 @@ def bind(role: Role, data: dict[str, UUID | None], user: User, db: Db):
 
 
 @router.post("/models", status_code=201, summary="新建模型配置")
-def create(data: ProfileData, user: User, db: Db):
-    return service.create(data, user, db)
+def create(data: ProfileData, user: User, db: Db, request: Request):
+    key = credential(request) if "X-Model-Key" in request.headers else None
+    return service.create(data, user, db, key)
+
+
+@router.patch("/models/{pid}/name", summary="修改配置名称")
+def rename(pid: UUID, data: Rename, user: User, db: Db):
+    return service.rename(pid, data, user, db)
 
 
 @router.patch("/models/{pid}", summary="修改模型配置")
-def edit(pid: UUID, data: Edit, user: User, db: Db):
-    return service.edit(pid, data, user, db)
+def edit(pid: UUID, data: Edit, user: User, db: Db, request: Request):
+    key = credential(request) if "X-Model-Key" in request.headers else None
+    return service.edit(pid, data, user, db, key)
 
 
 @router.delete("/models/{pid}", summary="删除未使用的模型配置")

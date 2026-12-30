@@ -36,6 +36,8 @@ search_mcp/.venv/Scripts/ruff.exe check --no-cache search_mcp/mcp_server search_
 
 ## 运行方式
 
+Compose 将两个 Python 环境放在同一个 `agent` 镜像中。MCP 由 Agent 管理，无独立容器或端口。云端默认 `SEARCH_MCP_FIXTURE=0`，通过健康检查只说明 MCP 可以响应探活。验证真实检索时同时核对两个来源的状态，演示页不能作为来源可用的证据。
+
 - 默认直接通过 HTTPS 访问 [OpenAlex works](https://help.openalex.org/api/) 和 [arXiv Atom API](https://info.arxiv.org/help/api/user-manual.html)。不跟随重定向，不使用系统代理。每次请求时限 8 秒，单个 MCP 进程的 arXiv 请求串行且起始时间至少相隔 3 秒，含排队最多 10 秒。部署时共用一个进程以维持该频率。
 - 可向检索 Agent 提供平台的 `OPENALEX_API_KEY`，由其传入 MCP。未设置时按 [OpenAlex 匿名访问额度](https://help.openalex.org/api/authentication/) 发起请求。不要传入用户的模型密钥。
 - 离线联调时在启动 Agent 前设置 `$env:SEARCH_MCP_FIXTURE='1'`。此模式忽略关键词内容，仅返回 2024 和 2025 年虚构的中英文题录，包含跨来源同 DOI 及同题异 DOI。恢复真实检索时设为 `'0'` 后重启 Agent。默认 pytest 使用本地样例和模拟 HTTP 响应。

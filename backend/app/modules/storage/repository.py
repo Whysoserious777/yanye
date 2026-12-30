@@ -1,7 +1,8 @@
 from sqlalchemy import select
 
+from app.infrastructure.database.base import now
 from app.modules.paper.model import CurrentVersion, Paper, PaperVersion
-from app.modules.storage.model import FileObject
+from app.modules.storage.model import FileObject, PendingRemoval
 
 
 def by_digest(db, user, fingerprint):
@@ -32,3 +33,42 @@ def list_files(db, user, page, view):
         .order_by(FileObject.created_at.desc(), FileObject.id)
     )
     return page.fetch(db, stmt, view)
+
+
+def release_unused(db, owner, ids):
+    # 同账号的其他题录可能仍引用这一份原件。
+    rows = db.scalars(
+        select(FileObject).where(
+            FileObject.owner_id == owner.id,
+            FileObject.id.in_(ids),
+            ~select(PaperVersion.id)
+            .where(PaperVersion.file_id == FileObject.id)
+            .exists(),
+        )
+    ).all()
+    for file in rows:
+        owner.used_bytes -= file.size_bytes
+        db.add(
+            PendingRemoval(
+                storage_key=file.storage_key, owner_id=owner.id, retry_at=now()
+            )
+        )
+        db.delete(file)
+    return [file.storage_key for file in rows]
+
+
+def pending(db, keys):
+    stmt = select(PendingRemoval)
+    if keys is None:
+        stmt = (
+            stmt.where(PendingRemoval.retry_at <= now())
+            .order_by(PendingRemoval.retry_at)
+            .limit(10)
+        )
+    else:
+        stmt = stmt.where(PendingRemoval.storage_key.in_(keys))
+    return db.scalars(stmt.with_for_update(skip_locked=True)).all()
+
+
+def finish_removal(db, item):
+    db.delete(item)

@@ -3,6 +3,7 @@ import { ref, computed, onMounted, onBeforeUnmount, watch } from "vue"
 import { useRoute, useRouter } from "vue-router"
 import {
   BookOpen,
+  ListChecks,
   LibraryBig,
   Clock3,
   Folder,
@@ -14,6 +15,7 @@ import {
   PanelLeft,
   ChevronRight,
   FilePlus2,
+  Trash2,
   Upload,
   Search,
   SlidersHorizontal,
@@ -23,7 +25,6 @@ import {
   ArrowDownWideNarrow,
   Ellipsis,
   FileText,
-  History,
   PenLine,
   Link2,
   ChevronLeft,
@@ -34,6 +35,7 @@ import { ElDialog, ElMessage } from "element-plus"
 import { useLibrary, api, mb, errorText, type Paper } from "../app/data"
 import { lockAll, publicLink, host, type Saved } from "../app/models"
 import Discover from "./Discover.vue"
+import TaskCenter from "./TaskCenter.vue"
 import ModelSettings from "./ModelSettings.vue"
 import { initDemo } from "../app/demo"
 import Reader from "./Reader.vue"
@@ -54,14 +56,43 @@ const toggle = ref(false),
   shelf = ref(true),
   input = ref<HTMLInputElement>()
 const project = computed(() => db.projects.find((x) => x.id === active.value))
+const unread = ref(0)
 const section = computed(() =>
   route.path.endsWith("/search")
     ? "论文检索"
     : route.path.endsWith("/settings")
       ? "模型设置"
-      : "",
+      : route.path === "/tasks"
+        ? "任务中心"
+        : "",
 )
 const sourceInfo = ref<Paper>()
+const deleting = ref<Paper>()
+const removing = ref(false)
+const taskRefresh = ref(0)
+async function confirmDelete() {
+  const paper = deleting.value
+  if (!paper || removing.value) return
+  removing.value = true
+  try {
+    const pending = await db.deletePaper(paper)
+    deleting.value = undefined
+    taskRefresh.value++
+    page.value = Math.min(
+      page.value,
+      Math.max(1, Math.ceil(filtered.value.length / 10)),
+    )
+    if (pending)
+      ElMessage.warning(
+        "论文和解析数据已删除，原件暂时被占用，系统将自动重试清理。",
+      )
+    else ElMessage.success(db.demo ? "已从本次演示中移除" : "论文已删除")
+  } catch (error) {
+    ElMessage.error(errorText(error))
+  } finally {
+    removing.value = false
+  }
+}
 const getting = ref(false)
 async function fetchPaper(p: Paper) {
   getting.value = true
@@ -163,7 +194,46 @@ function edit(action: string, x?: Paper) {
   menu.value = ""
   mode.value = action
 }
-function read(paper: Paper, version = paper.current_version_id) {
+const labels = {
+  missing: "待补全文",
+  pending: "待解析",
+  processing: "解析中",
+  ready: "已解析",
+}
+function state(p: Paper) {
+  if (!p.current_version_id) return "missing"
+  if (p.parse_state === "ready") return "ready"
+  return ["queued", "uploading", "polling"].includes(p.parse_state || "")
+    ? "processing"
+    : "pending"
+}
+// 关掉阅读器后，继续跟踪后台解析直到结束。
+let timer: number | undefined
+let stopped = false
+async function refreshStatus(p: Paper) {
+  if (!p.current_version_id || db.demo) return
+  try {
+    const { data } = await api.get<{ state: string }>(
+      "/versions/" + p.current_version_id + "/parse",
+      { params: { status_only: true } },
+    )
+    if (!stopped && db.papers.includes(p)) p.parse_state = data.state
+  } catch {
+    /* 暂时保留上次状态，等待下次刷新。 */
+  }
+}
+async function poll() {
+  if (!reader.value && !document.hidden && !section.value)
+    await Promise.all(
+      rows.value.filter((p) => state(p) === "processing").map(refreshStatus),
+    )
+  if (!stopped) timer = window.setTimeout(poll, 3500)
+}
+watch(reader, (current, old) => {
+  if (!current && old) void refreshStatus(old.paper)
+})
+function read(paper: Paper) {
+  const version = paper.current_version_id
   mode.value = ""
   if (!version) {
     edit("version", paper)
@@ -206,9 +276,12 @@ onMounted(() => {
   db.$reset()
   if (route.path.startsWith("/demo")) initDemo(db)
   else db.reload()
+  if (!db.demo) void poll()
   window.addEventListener("keydown", key)
 })
 onBeforeUnmount(() => {
+  stopped = true
+  window.clearTimeout(timer)
   window.removeEventListener("keydown", key)
   lockAll()
 })
@@ -272,6 +345,14 @@ const tone = (id: string) =>
         </button>
       </div>
       <button
+        v-if="!db.demo"
+        class="nav"
+        :class="{ selected: section === '任务中心' }"
+        @click="navigate('/tasks')"
+      >
+        <ListChecks />任务中心<small v-if="unread">{{ unread }}</small>
+      </button>
+      <button
         class="nav"
         :class="{ selected: section === '模型设置' }"
         @click="navigate('/settings')"
@@ -317,11 +398,16 @@ const tone = (id: string) =>
           <LogOut />
         </button>
       </header>
+      <TaskCenter
+        v-if="!db.demo && db.user"
+        :key="db.user.id + taskRefresh"
+        :active="section === '任务中心'"
+        @unread="unread = $event"
+      />
       <KeepAlive>
         <Discover
           v-if="section === '论文检索' && db.user"
           @settings="navigate('/settings')"
-          @read="read"
         />
       </KeepAlive>
       <ModelSettings
@@ -419,7 +505,7 @@ const tone = (id: string) =>
               ><span v-else class="pdf empty-icon"><Files /></span>
               <div class="min-w-0">
                 <strong :title="p.title">{{ p.title }}</strong><small>{{
-                  [p.authors || "作者待补录", p.year]
+                  [p.authors || "作者待补录", p.year, p.venue]
                     .filter(Boolean)
                     .join("　·　")
                 }}</small>
@@ -446,12 +532,8 @@ const tone = (id: string) =>
                 >+{{ p.project_ids.length - 1 }}</span
               >
             </div>
-            <button
-              class="status"
-              :class="{ missing: !p.current_version_id }"
-              @click="read(p)"
-            >
-              {{ p.current_version_id ? "已有全文" : "待补全文" }}
+            <button class="status" :class="state(p)" @click="read(p)">
+              {{ labels[state(p)] }}
             </button>
             <time>{{
               new Date(p.created_at).toLocaleDateString("sv-SE")
@@ -484,9 +566,14 @@ const tone = (id: string) =>
                   <Download />获取全文
                 </button>
                 <button @click="edit('edit', p)"><PenLine />编辑题录</button>
-                <button @click="edit('version', p)"><Upload />补传 PDF</button>
-                <button v-if="p.version_count" @click="edit('history', p)">
-                  <History />历史版本
+                <button
+                  v-if="!p.current_version_id"
+                  @click="edit('version', p)"
+                >
+                  <Upload />补传 PDF
+                </button>
+                <button class="delete-paper" @click="deleting = p">
+                  <Trash2 />删除论文
                 </button>
               </div>
             </div>
@@ -536,9 +623,55 @@ const tone = (id: string) =>
       :paper="focus"
       :project="project?.id || ''"
       @close="mode = ''"
-      @read="read"
       @select="select"
     />
+    <ElDialog
+      :model-value="!!deleting"
+      title="删除论文？"
+      width="min(460px,94vw)"
+      align-center
+      :show-close="!removing"
+      :close-on-click-modal="false"
+      :close-on-press-escape="!removing"
+      @close="deleting = undefined"
+    >
+      <template v-if="deleting">
+        <strong class="wrap-anywhere">{{ deleting.title }}</strong>
+        <p class="mt-3 leading-6" v-if="db.demo">
+          仅从本次演示中移除这篇论文。
+        </p>
+        <template v-else>
+          <p class="mt-3 leading-6">
+            这篇论文将从个人库和所有关联课题中永久删除，课题本身会保留。
+          </p>
+          <p v-if="deleting.current_version_id" class="mt-2 leading-6">
+            解析与翻译任务、解析结果和译文会一并删除。若没有其他论文共用这份 PDF，原件也会删除。
+          </p>
+          <p v-if="state(deleting) === 'processing'" class="mt-2 leading-6">
+            已发送给 MinerU 的文件无法撤回。
+          </p>
+          <p class="mt-3 text-red-700">删除后无法恢复。</p>
+        </template>
+      </template>
+      <template #footer>
+        <div class="flex justify-end gap-3">
+          <button
+            class="outline-btn"
+            :disabled="removing"
+            @click="deleting = undefined"
+          >
+            取消
+          </button>
+          <button
+            class="primary confirm-delete"
+            :disabled="removing"
+            @click="confirmDelete"
+          >
+            {{ removing ? "删除中…" : "确认删除" }}
+          </button>
+        </div>
+      </template>
+    </ElDialog>
     <Reader v-if="reader" v-bind="reader" @close="reader = undefined" />
     <ElDialog
       :model-value="!!sourceInfo"

@@ -13,3 +13,10 @@ class FileObject(Owned, Base):
         sa.UniqueConstraint("owner_id", "id"),
         sa.UniqueConstraint("owner_id", "digest"),
     )
+
+
+class PendingRemoval(Base):
+    __tablename__ = "pending_pdf_removal"
+    storage_key = col(sa.String(160), primary_key=True)
+    owner_id = col(sa.Uuid(as_uuid=False), nullable=False)
+    retry_at = col(sa.DateTime(timezone=True), nullable=False, index=True)

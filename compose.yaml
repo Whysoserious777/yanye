@@ -1,0 +1,79 @@
+name: yanye
+x-service: &base
+  restart: unless-stopped
+  logging:
+    driver: local
+    options: {max-size: "10m", max-file: "3"}
+
+services:
+  db:
+    <<: *base
+    image: postgres:16-bookworm
+    environment:
+      POSTGRES_PASSWORD: ${DB_ADMIN_PASSWORD:?请先生成部署密钥}
+      APP_PASSWORD: ${DB_APP_PASSWORD:?请先生成部署密钥}
+      POSTGRES_DB: thesis_assistant
+    volumes:
+      - database:/var/lib/postgresql/data
+      - ./deploy/init.sql:/docker-entrypoint-initdb.d/01-init.sql:ro
+    networks: [data]
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "postgres", "-d", "thesis_assistant"]
+      interval: 5s
+      timeout: 4s
+      retries: 20
+
+  agent:
+    <<: *base
+    build: {context: ., target: agent}
+    init: true
+    environment:
+      SEARCH_AGENT_HOST: agent
+      OPENALEX_API_KEY: ${OPENALEX_API_KEY:-}
+      SEARCH_MCP_FIXTURE: ${SEARCH_MCP_FIXTURE:-0}
+    networks: [search]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:8100/health', timeout=4)"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  api:
+    <<: *base
+    build: {context: ., target: api}
+    depends_on:
+      db: {condition: service_healthy}
+      agent: {condition: service_healthy}
+    environment:
+      DATABASE_URL: postgresql+psycopg://thesis_app:${DB_APP_PASSWORD:?请先生成部署密钥}@db:5432/thesis_assistant
+      JWT_SIGNING_KEY: ${JWT_SIGNING_KEY:?请先生成部署密钥}
+      FILE_ROOT: /srv/private
+      SEARCH_AGENT_HOST: agent
+    volumes: [papers:/srv/private]
+    networks: [data, search, gateway]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:8000/health', timeout=4)"]
+      interval: 5s
+      timeout: 5s
+      retries: 15
+
+  web:
+    <<: *base
+    build: {context: ., target: web}
+    depends_on:
+      api: {condition: service_healthy}
+    ports: ["127.0.0.1:18080:80"]
+    networks: [gateway]
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1/api/v1/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+
+networks:
+  data: {internal: true}
+  search: {}
+  gateway: {}
+volumes:
+  database: {}
+  papers: {}

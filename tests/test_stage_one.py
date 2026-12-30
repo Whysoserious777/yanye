@@ -61,7 +61,7 @@ def used(api, auth):
     return success(api.get("me/storage", headers=auth))["used_bytes"]
 
 
-@pytest.mark.parametrize("length", [14, 15, 64, 65])
+@pytest.mark.parametrize("length", [7, 8, 16, 17, 64])
 def test_password_bounds(api, length):
     password = "中" * (length - 2) + " !"
     result = api.post(
@@ -72,7 +72,17 @@ def test_password_bounds(api, length):
             "confirm_password": password,
         },
     )
-    assert result.status_code == (201 if length in (15, 64) else 422)
+    valid = length in (8, 16)
+    assert result.status_code == (201 if valid else 422)
+    login = api.post("auth/login", json={"username": f"bounds{length}", "password": password})
+    assert login.status_code == (200 if valid else 422)
+    auth = signup(api, f"changebounds{length}")
+    body = {"old_password": PASSWORD, "new_password": password, "confirm_password": password}
+    if not valid:
+        invalid_old = {"old_password": password, "new_password": PASSWORD, "confirm_password": PASSWORD}
+        assert api.post("me/password", headers=auth, json=invalid_old).status_code == 422
+    changed = api.post("me/password", headers=auth, json=body)
+    assert changed.is_success if valid else changed.status_code == 422
 
 
 def test_login_logout(api):
@@ -143,7 +153,7 @@ def test_account_isolation_and_project_reuse(api):
     assert api.get(file).status_code == 401
     denied = api.get(file, headers={**other, "Range": "bytes=0-99"})
     assert denied.status_code == 404 and b"%PDF" not in denied.content
-    assert api.get(f"{path}/versions", headers=other).status_code == 404
+    assert api.get(f"{path}/versions", headers=other).status_code == 405
     assert (
         api.patch(path, headers=other, json={"title": "别人的题名"}).status_code == 404
     )
@@ -156,7 +166,7 @@ def test_account_isolation_and_project_reuse(api):
     assert api.get(file, headers=owner).status_code == 401
 
 
-def test_metadata_and_versions(api):
+def test_single_full_text(api):
     auth = signup(api, "metadata")
     metadata = {"title": "第一份题录", "doi": "10.1000/alpha"}
     paper = success(api.post("papers", headers=auth, json=metadata))
@@ -167,20 +177,23 @@ def test_metadata_and_versions(api):
         success(api.patch(f"papers/{pid}", headers=auth, json={"year": 2024}))["year"]
         == 2024
     )
-    first = success(upload(api, auth, pdf("first"), pid))
+    first = success(api.post(
+        f"papers/{pid}/versions", headers=auth,
+        data={"year": 2020, "authors": "Jane", "venue": "Research", "abstract": "Summary"},
+        files={"file": ("first.pdf", pdf("first"), "application/pdf")},
+    ))
+    assert first["year"] == 2024 and first["authors"] == "Jane"
+    assert first["venue"] == "Research" and first["abstract"] == "Summary"
     assert success(upload(api, auth, pdf("first")))["id"] == pid
-    assert success(upload(api, auth, pdf("first"), pid))["version_count"] == 1
-    second = success(upload(api, auth, pdf("second"), pid))
-    assert second["version_count"] == 2
-    assert used(api, auth) == 2048
-    versions = success(api.get(f"papers/{pid}/versions", headers=auth))["items"]
-    assert {v["id"] for v in versions} == {
-        first["current_version_id"],
-        second["current_version_id"],
-    }
-    for record, tag in ((first, "first"), (second, "second")):
-        result = api.get(f"versions/{record['current_version_id']}/file", headers=auth)
-        assert result.content == pdf(tag)
+    for tag in ("first", "second"):
+        assert upload(api, auth, pdf(tag), pid).status_code == 409
+    assert api.get(f"papers/{pid}/versions", headers=auth).status_code == 405
+    conflict = api.post("papers", headers=auth, data=metadata,
+                        files={"file": ("second.pdf", pdf("second"), "application/pdf")})
+    assert conflict.status_code == 409
+    assert used(api, auth) == len(pdf("first"))
+    result = api.get(f"versions/{first['current_version_id']}/file", headers=auth)
+    assert result.content == pdf("first")
 
 
 def test_paper_identity(api):

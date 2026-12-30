@@ -19,8 +19,8 @@ watch(signUp, () => {
 async function submit() {
   if (busy.value) return
   const n = [...password.value].length
-  if (signUp.value && (n < 15 || n > 64)) {
-    message.value = "密码须为 15 至 64 个字符"
+  if (n < 8 || n > 16) {
+    message.value = "密码须为 8 至 16 个字符"
     return
   }
   if (signUp.value && password.value !== confirm.value) {
@@ -87,7 +87,7 @@ async function submit() {
             v-model="password"
             :autocomplete="signUp ? 'new-password' : 'current-password'"
             :type="show ? 'text' : 'password'"
-            :placeholder="signUp ? '15 至 64 个字符' : '输入密码'"
+            placeholder="8 至 16 个字符"
           /><button
             type="button"
             class="absolute right-3 top-3"

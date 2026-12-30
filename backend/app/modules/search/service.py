@@ -111,6 +111,8 @@ def fetch_pdf(db, user, paper):
         return result(error.code, "题录已保存，全文未保存：" + why)
     except BusinessError as exc:
         db.rollback()
+        if exc.code == "NOT_FOUND":
+            raise
         return result(exc.code, "题录已保存，全文未保存：" + exc.message)
     except OSError:
         db.rollback()

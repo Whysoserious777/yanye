@@ -68,6 +68,9 @@ try {
         Write-Host "Search PID $($search.Id)   http://127.0.0.1:$AgentPort/health"
         $api = Start-Process -FilePath $python -WorkingDirectory $backend -WindowStyle Hidden -PassThru -ArgumentList @('-m','uvicorn','app.main:app','--host','127.0.0.1','--port',$ApiPort) -RedirectStandardOutput "$logs/api-out-$stamp.log" -RedirectStandardError "$logs/api-$stamp.log"
         $started += $api
+        $worker = Start-Process -FilePath $python -WorkingDirectory $backend -WindowStyle Hidden -PassThru -ArgumentList @('-m','app.workers.main') -RedirectStandardOutput "$logs/worker-out-$stamp.log" -RedirectStandardError "$logs/worker-$stamp.log"
+        $started += $worker
+        Write-Host "Worker PID $($worker.Id)"
         Write-Host "API PID $($api.Id)   http://127.0.0.1:$ApiPort/docs"
     } finally {
         $env:SEARCH_AGENT_PORT = $oldAgentPort
@@ -81,7 +84,7 @@ try {
     } finally { $env:API_TARGET = $oldTarget }
     Write-Host "Web PID $($ui.Id)   http://127.0.0.1:$WebPort/"
     for ($n=0; $n -lt 40; $n++) {
-        if ($api.HasExited -or $ui.HasExited -or $search.HasExited) { break }
+        if ($worker.HasExited -or $api.HasExited -or $ui.HasExited -or $search.HasExited) { break }
         try {
             $health = Invoke-RestMethod -Uri "http://127.0.0.1:$WebPort/api/v1/health" -TimeoutSec 2
             $searchHealth = Invoke-RestMethod -Uri "http://127.0.0.1:$AgentPort/health" -TimeoutSec 2
@@ -96,7 +99,11 @@ try {
 } catch {
     foreach ($proc in $started) {
         if (!$proc.HasExited) {
-            Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue
+            # 只处理本次启动且仍在运行的父进程及其子进程。
+            & "$env:SystemRoot\System32\taskkill.exe" /PID $proc.Id /T /F | Out-Null
+            if ($LASTEXITCODE -ne 0 -and !$proc.HasExited) {
+                Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue
+            }
         }
     }
     throw

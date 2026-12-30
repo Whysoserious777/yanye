@@ -26,6 +26,7 @@ def has_current(db, paper):
 
 def store_download(db, user, paper, upload):
     file, is_new = storage.locate_file(db, user, upload)
+    paper = require_paper(db, user, paper.id)
     if has_current(db, paper):
         return False
     save_version(db, user, paper, file, is_new, upload)
@@ -54,7 +55,7 @@ def batch_view(db, papers):
     ids = [paper.id for paper in papers]
     versions, links = repository.batch_details(db, ids)
     return [
-        paper_fields(paper, *versions.get(paper.id, (None, 0)), links[paper.id])
+        paper_fields(paper, *versions.get(paper.id, (None, 0, None)), links[paper.id])
         for paper in papers
     ]
 
@@ -71,10 +72,6 @@ def papers(user: Account, db: Session, page):
 
 def paper_detail(paper_id: UUID, user: Account, db: Session):
     return paper_view(db, owned(db, user, Paper, paper_id))
-
-
-def versions(paper_id, user, db, page):
-    return repository.versions(db, require_paper(db, user, paper_id), page)
 
 
 def read_file(version_id, user, db):
@@ -114,28 +111,22 @@ def attach_source(db, user, paper, meta, source):
 
 
 def save_version(db, user, paper, file, is_new, upload):
+    if has_current(db, paper):
+        if not is_new and repository.has_file(db, paper, file):
+            return
+        fail(409, "FULL_TEXT_EXISTS", "该论文已有全文，不能重复补传")
     if is_new:
         storage.persist_file(db, user, file)
-    elif repository.has_file(db, paper, file):
-        return
-    previous = repository.current(db, paper)
-    number = repository.version_number(db, previous) + 1 if previous else 1
     filename = Path((upload.filename or "paper.pdf").replace("\\", "/")).name[:255]
     version = PaperVersion(
         owner_id=user.id,
         paper_id=paper.id,
         file_id=file.id,
-        version_no=number,
+        version_no=1,
         filename=filename,
     )
     add(db, version)
-    if previous:
-        previous.version_id = version.id
-    else:
-        add(
-            db,
-            CurrentVersion(owner_id=user.id, paper_id=paper.id, version_id=version.id),
-        )
+    add(db, CurrentVersion(owner_id=user.id, paper_id=paper.id, version_id=version.id))
     paper.updated_at = now()
     db.flush()
     if is_new:
@@ -146,6 +137,12 @@ def add_paper(user, db, data):
     paper = create_record(user, db, *data)
     db.commit()
     return paper_view(db, paper)
+
+
+def fill_missing(paper, meta):
+    for field in ("authors", "year", "venue", "abstract"):
+        if not getattr(paper, field) and getattr(meta, field):
+            setattr(paper, field, getattr(meta, field))
 
 
 def create_record(user, db, meta, upload):
@@ -164,12 +161,15 @@ def create_record(user, db, meta, upload):
             owner_id=user.id,
             title=title,
             authors=meta.authors,
+            venue=meta.venue,
+            abstract=meta.abstract,
             doi=meta.doi,
             year=meta.year,
         )
         add(db, paper)
     attach_source(db, user, paper, meta, source)
     if file:
+        fill_missing(paper, meta)
         save_version(db, user, paper, file, is_new, upload)
     return paper
 
@@ -192,11 +192,29 @@ def edit_paper(paper_id: UUID, meta: Metadata, user: Account, db: Session):
 
 
 def add_version(paper_id: UUID, user: Account, db: Session, data):
-    _, upload = data
+    meta, upload = data
     if not upload:
         fail(422, "FILE_REQUIRED", "请上传文件")
+    lock_owner(db, user.id)
     paper = owned(db, user, Paper, paper_id)
+    if has_current(db, paper):
+        fail(409, "FULL_TEXT_EXISTS", "该论文已有全文，不能重复补传")
     file, is_new = storage.locate_file(db, user, upload)
+    fill_missing(paper, meta)
+    if not paper.doi and meta.doi:
+        found, _ = identify(db, user, Metadata(doi=meta.doi))
+        if found and found.id != paper.id:
+            fail(409, "IDENTITY_CONFLICT", "该 DOI 已被其他论文使用，请核对后再补传")
+        paper.doi = meta.doi
     save_version(db, user, paper, file, is_new, upload)
     db.commit()
     return paper_view(db, paper)
+
+
+def delete_paper(paper_id, user, db):
+    owner = lock_owner(db, user.id)
+    paper = owned(db, owner, Paper, paper_id)
+    files = repository.remove_paper(db, paper)
+    keys = storage.release_unused(db, owner, files)
+    db.commit()
+    return {"cleanup_pending": bool(keys) and not storage.cleanup(db, keys)}

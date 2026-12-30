@@ -86,7 +86,7 @@ async def card():
         "name": "研页论文检索",
         "version": "0.1.0",
         "description": "聚合 OpenAlex 和 arXiv 题录与公开链接",
-        "url": f"http://127.0.0.1:{PORT}/",
+        "url": f"http://{os.getenv('SEARCH_AGENT_HOST', '127.0.0.1')}:{PORT}/",
         "preferredTransport": "JSONRPC",
         "capabilities": {"streaming": False, "pushNotifications": False},
         "defaultInputModes": ["application/json"],

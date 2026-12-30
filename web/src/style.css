@@ -569,6 +569,10 @@ time,
   height: 6px;
   border-radius: 50%;
 }
+.status.pending {color: #1d60ab}
+.status.pending:before {background:#3783dc}
+.status.processing {color:#7841bb}
+.status.processing:before {background:#9452d9}
 .status.missing {
   color: #976128;
 }
@@ -586,6 +590,20 @@ time,
   border-radius: 9px;
   border: 1px solid var(--line);
   width: 140px;
+}
+.pop .delete-paper {
+  color: #b32632;
+  border-top: 1px solid var(--line);
+}
+.pop .delete-paper:hover {
+  background: #fff0ef;
+  color: #9e1b26;
+}
+button.primary.confirm-delete {
+  background: #b32632;
+}
+button.primary.confirm-delete:hover {
+  background: #961d28;
 }
 .pop.up {
   top: auto;

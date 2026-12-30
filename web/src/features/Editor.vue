@@ -1,7 +1,8 @@
 <script setup lang="ts">
-import { ref, reactive, computed } from "vue"
+import { inspectPdf } from "../app/pdfMetadata"
+import { ref, reactive, computed, onBeforeUnmount } from "vue"
 import { ElDialog, ElMessage } from "element-plus"
-import { UploadCloud, BookOpen } from "lucide-vue-next"
+import { UploadCloud } from "lucide-vue-next"
 import {
   api,
   errorText,
@@ -15,7 +16,6 @@ import {
 const props = defineProps<{ mode: string; paper?: Paper; project: string }>()
 const emit = defineEmits<{
   close: []
-  read: [paper: Paper, version: string]
   select: [id: string]
 }>()
 const db = useLibrary()
@@ -23,13 +23,14 @@ const projectId = ref(props.project)
 const fileLimit = computed(() => db.user?.max_file_bytes || 30_000_000)
 const busy = ref(false),
   message = ref(""),
-  file = ref<File>(),
-  versions = ref<Version[]>([])
+  file = ref<File>()
 const details = reactive({
   title: props.paper?.title || "",
   authors: props.paper?.authors || "",
   year: props.paper?.year,
   doi: props.paper?.doi || "",
+  venue: props.paper?.venue || "",
+  abstract: props.paper?.abstract || "",
   goal: "",
 })
 const titles: Record<string, string> = {
@@ -39,12 +40,11 @@ const titles: Record<string, string> = {
   version: "补传 PDF",
   edit: "编辑题录",
   link: "关联课题",
-  history: "论文版本",
   storage: "个人文件空间",
   add: "从论文库关联",
 }
 const showMeta = computed(() =>
-  ["record", "upload", "edit"].includes(props.mode),
+  ["record", "upload", "edit", "version"].includes(props.mode),
 )
 titles.profile = "个人中心"
 const profile = reactive({
@@ -111,16 +111,62 @@ const similar = computed(() => {
     )
   })
 })
-if (props.mode === "history" && props.paper) {
-  const id = props.paper.id
-  if (db.demo) versions.value = db.versions.filter((x) => x.paper_id === id)
-  else
-    list<Version>("/papers/" + id + "/versions")
-      .then((items) => (versions.value = items))
-      .catch((error) => (message.value = errorText(error)))
+const scanning = ref(false)
+const hint = ref("")
+let controller: AbortController | undefined
+const filled = new Map<string, unknown>()
+onBeforeUnmount(() => controller?.abort())
+async function detect(source: Blob | string) {
+  controller?.abort()
+  const current = (controller = new AbortController())
+  scanning.value = true
+  hint.value = ""
+  const timeout = window.setTimeout(() => current.abort(), 10000)
+  try {
+    const blob =
+      typeof source === "string"
+        ? (
+            await api.get<Blob>("/versions/" + source + "/file", {
+              responseType: "blob",
+              signal: current.signal,
+            })
+          ).data
+        : source
+    const fields = await inspectPdf(blob, current.signal)
+    if (current.signal.aborted) return
+    let count = 0
+    for (const [key, value] of Object.entries(fields)) {
+      if (
+        !value ||
+        (Reflect.get(details, key) &&
+          Reflect.get(details, key) !== filled.get(key))
+      )
+        continue
+      Reflect.set(details, key, value)
+      filled.set(key, value)
+      count++
+    }
+    hint.value = count
+      ? "已自动填写 " + count + " 项，请核对后保存。"
+      : "未识别到可补充的信息，可手动填写。"
+  } catch {
+    if (controller === current) hint.value = "无法读取题录，可手动填写。"
+  } finally {
+    window.clearTimeout(timeout)
+    if (controller === current) scanning.value = false
+  }
 }
 function choose(f?: File) {
-  if (!f) return
+  if (!f || busy.value) return
+  controller?.abort()
+  controller = undefined
+  scanning.value = false
+  hint.value = ""
+  for (const [key, value] of filled) {
+    if (Reflect.get(details, key) === value)
+      Reflect.set(details, key, key === "year" ? undefined : "")
+  }
+  filled.clear()
   if (
     !f.name.toLowerCase().endsWith(".pdf") ||
     !f.size ||
@@ -130,13 +176,16 @@ function choose(f?: File) {
     file.value = undefined
     return
   }
-  if (!details.title || details.title === file.value?.name.slice(0, -4))
-    details.title = f.name.slice(0, -4)
+  if (!details.title) {
+    details.title = f.name.slice(0, -4).slice(0, 500)
+    filled.set("title", details.title)
+  }
+  void detect(f)
   file.value = f
   message.value = ""
 }
 async function save() {
-  if (busy.value) return
+  if (busy.value || scanning.value) return
   if (showMeta.value && !details.title.trim()) {
     message.value = "请填写标题"
     return
@@ -154,11 +203,12 @@ async function save() {
       if (old_password || new_password || confirm_password) {
         if (new_password !== confirm_password) throw new Error("两次密码不一致")
         if (
-          !old_password ||
-          [...new_password].length < 15 ||
-          [...new_password].length > 64
+          [old_password, new_password].some((value) => {
+            const length = [...value].length
+            return length < 8 || length > 16
+          })
         )
-          throw new Error("请输入原密码及 15 至 64 个字符的新密码")
+          throw new Error("原密码和新密码均须为 8 至 16 个字符")
         await api.post("/me/password", {
           old_password,
           new_password,
@@ -189,9 +239,9 @@ async function save() {
       await db.link(item, projectId.value)
       await db.reload()
     } else {
-      const { title, authors, year, doi } = details
+      const { title, authors, year, doi, venue, abstract } = details
       const item = await db.save(
-        { title, authors, year: year || undefined, doi },
+        { title, authors, year: year || undefined, doi, venue, abstract },
         file.value,
         props.paper,
       )
@@ -199,7 +249,9 @@ async function save() {
       if (!props.paper && projectId.value) await db.link(item, projectId.value)
       await db.reload()
     }
-    ElMessage.success("已保存")
+    ElMessage.success(
+      db.demo ? "仅保留在本页，刷新后失效。请登录后保存到个人库。" : "已保存",
+    )
     emit("close")
   } catch (error) {
     if (saved) {
@@ -216,7 +268,9 @@ async function save() {
   <ElDialog
     :model-value="true"
     :title="titles[mode]"
-    width="min(480px,94vw)"
+    :class="{ 'storage-dialog': mode === 'storage' }"
+    :align-center="mode === 'storage'"
+    :width="mode === 'storage' ? 'min(760px, 94vw)' : 'min(480px, 94vw)'"
     :close-on-click-modal="false"
     :show-close="!busy"
     :close-on-press-escape="!busy"
@@ -226,27 +280,13 @@ async function save() {
       <strong v-if="paper && !showMeta">{{ paper.title }}</strong>
       <template v-if="mode === 'storage' && db.user">
         <b>{{ mb(db.user.used_bytes) }} / {{ mb(db.user.limit_bytes) }}</b>
-        <p>相同原件只统计一次，新旧版本都占用空间。空间不足时请联系维护者。</p>
-        <div v-for="p in originals" :key="p.file_id" class="flex gap-3">
-          <span class="truncate flex-1" :title="p.title">{{ p.title }}</span
-          ><span
-            >{{ p.is_current ? "当前" : "历史" }} V{{ p.version_no }} ·
-            {{ mb(p.size_bytes) }}</span
-          >
+        <p>相同原件只统计一次。空间不足时请联系维护者。</p>
+        <div v-if="originals.length" class="storage-files" aria-label="文件列表" role="list">
+          <div v-for="p in originals" :key="p.file_id" class="storage-file" role="listitem">
+            <span :title="p.title">{{ p.title }}</span>
+            <span>{{ mb(p.size_bytes) }}</span>
+          </div>
         </div>
-      </template>
-      <template v-else-if="mode === 'history'">
-        <button
-          v-for="v in versions"
-          :key="v.id"
-          type="button"
-          class="outline-btn"
-          @click="emit('read', paper!, v.id)"
-        >
-          <BookOpen />V{{ v.version_no
-          }}<span class="truncate flex-1">{{ v.filename }}</span
-          >{{ mb(v.size_bytes) }}
-        </button>
       </template>
       <template v-else>
         <template v-if="mode === 'profile'">
@@ -267,7 +307,7 @@ async function save() {
                 autocomplete="new-password"
                 type="password"
                 v-model="profile.new_password"
-                placeholder="15 至 64 个字符"
+                placeholder="8 至 16 个字符"
             /></label>
             <label
               >确认密码<input
@@ -286,7 +326,7 @@ async function save() {
           <UploadCloud />{{ file?.name || "点击或拖入 PDF 文件"
           }}<small
             >单文件上限 {{ mb(fileLimit)
-            }}{{ db.demo ? "，演示文件刷新后失效" : "" }}</small
+            }}{{ db.demo ? "，演示模式不会上传，刷新后失效" : "" }}</small
           >
           <input
             type="file"
@@ -295,33 +335,72 @@ async function save() {
             @change="choose(($event.target as HTMLInputElement).files?.[0])"
           />
         </label>
+        <button
+          v-if="mode === 'edit' && paper?.current_version_id && !db.demo"
+          class="outline-btn"
+          type="button"
+          :disabled="busy || scanning"
+          @click="detect(paper.current_version_id)"
+        >
+          从 PDF 补全空缺信息
+        </button>
+        <small v-if="scanning || hint" role="status">{{
+          scanning ? "正在本地识别论文信息…" : hint
+        }}</small>
         <label v-if="mode === 'project' || showMeta"
           >{{ mode === "project" ? "课题名称" : "论文标题"
-          }}<input required v-model.trim="details.title"
+          }}<input
+            required
+            :readonly="mode === 'version'"
+            v-model.trim="details.title"
         /></label>
         <label v-if="mode === 'project'"
           >研究目标（可选）<textarea v-model="details.goal"></textarea>
         </label>
         <template v-if="showMeta">
-          <label v-if="similar" :key="details.title" class="similar"
+          <label
+            v-if="similar && mode !== 'version'"
+            :key="details.title"
+            class="similar"
             ><span
               ><input required type="checkbox" /> 已核对相似题录《{{
                 similar.title
-              }}》，确认继续保存。若是同一论文的新版本，请改用“补传 PDF”。</span
+              }}》，确认继续保存。已有全文的论文不支持替换。</span
             ></label
           >
-          <label>作者<input v-model.trim="details.authors" /></label>
+          <label
+            >作者<input
+              :readonly="mode === 'version' && !!paper?.authors"
+              v-model.trim="details.authors"
+          /></label>
           <div class="flex gap-3">
             <label class="w-28"
               >年份<input
                 v-model.number="details.year"
+                :readonly="mode === 'version' && !!paper?.year"
                 type="number"
                 min="1000"
                 max="9999" /></label
             ><label class="flex-1"
-              >DOI<input v-model.trim="details.doi" placeholder="10.…"
+              >DOI<input
+                :readonly="mode === 'version' && !!paper?.doi"
+                v-model.trim="details.doi"
+                placeholder="10.…"
             /></label>
           </div>
+          <label
+            >期刊或会议<input
+              v-model.trim="details.venue"
+              maxlength="500"
+              :readonly="mode === 'version' && !!paper?.venue"
+          /></label>
+          <label
+            >摘要<textarea
+              v-model.trim="details.abstract"
+              maxlength="20000"
+              :readonly="mode === 'version' && !!paper?.abstract"
+            ></textarea>
+          </label>
         </template>
         <label v-if="mode === 'add'"
           >论文<select required v-model="selected">
@@ -358,16 +437,66 @@ async function save() {
           class="outline-btn"
           @click="emit('close')"
         >
-          {{ ["history", "storage"].includes(mode) ? "关闭" : "取消" }}
+          {{ mode === "storage" ? "关闭" : "取消" }}
         </button>
         <button
-          v-if="!['history', 'storage'].includes(mode)"
+          v-if="mode !== 'storage'"
           class="primary"
-          :disabled="busy"
+          :disabled="busy || scanning"
         >
-          {{ busy ? "保存中…" : "确认保存" }}
+          {{ busy ? "保存中…" : db.demo && file ? "临时预览" : "确认保存" }}
         </button>
       </div>
     </form>
   </ElDialog>
 </template>
+
+<style>
+.el-dialog.storage-dialog {
+  display: flex;
+  flex-direction: column;
+  max-height: 94dvh;
+  margin: auto;
+  padding: clamp(14px, 3vw, 24px);
+}
+.storage-dialog .el-dialog__body {
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.storage-dialog .fields {
+  display: flex;
+  flex-direction: column;
+  gap: clamp(8px, 2vh, 16px);
+  min-height: 0;
+}
+.storage-files {
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.storage-file {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 14px;
+  padding: 10px 0;
+  border-top: 1px solid var(--line);
+  line-height: 1.45;
+}
+.storage-file > :first-child {
+  overflow-wrap: anywhere;
+}
+.storage-file > :last-child {
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+  color: var(--pine);
+}
+@media (max-height: 480px) {
+  .el-dialog.storage-dialog {
+    padding-block: 12px;
+  }
+  .storage-file {
+    padding-block: 5px;
+  }
+}
+</style>

@@ -4,8 +4,24 @@ from app.infrastructure.database.base import Base
 from app.modules.auth import model as auth
 from app.modules.llm import model as llm
 from app.modules.paper import model as paper
+from app.modules.parsing import model as parsing
 from app.modules.project import model as project
+from app.modules.reading import model as reading
 from app.modules.storage import model as storage
+from app.modules.task import model as task
+from app.modules.translation import model as translation
 from app.modules.user import model as user
 
-__all__ = ["Base", "auth", "llm", "paper", "project", "storage", "user"]
+__all__ = [
+    "Base",
+    "auth",
+    "llm",
+    "paper",
+    "parsing",
+    "project",
+    "reading",
+    "storage",
+    "task",
+    "translation",
+    "user",
+]

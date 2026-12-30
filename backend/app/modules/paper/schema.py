@@ -7,6 +7,8 @@ class Metadata(BaseModel):
     authors: str = Field("", max_length=5000)
     year: int | None = Field(None, ge=1, le=9999)
     doi: str | None = Field(None, max_length=300)
+    venue: str = Field("", max_length=500)
+    abstract: str = Field("", max_length=20000)
     source: str | None = Field(None, max_length=80)
     source_id: str | None = Field(None, max_length=300)
 
@@ -25,7 +27,7 @@ class Metadata(BaseModel):
         return value or None
 
 
-def paper_fields(paper, version, size, links):
+def paper_fields(paper, version, size, state, links):
     return {
         "id": paper.id,
         "title": paper.title,
@@ -36,7 +38,8 @@ def paper_fields(paper, version, size, links):
         "links": paper.links or [],
         "can_fetch": bool(paper.open_pdf_url and not version),
         "current_version_id": version.id if version else None,
-        "version_count": version.version_no if version else 0,
+        "parse_state": state or "idle",
+        "venue": paper.venue or "",
         "size_bytes": size,
         "project_ids": list(links),
         "created_at": paper.created_at,

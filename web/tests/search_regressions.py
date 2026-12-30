@@ -88,6 +88,8 @@ async def paid_result_survives_navigation(browser, base):
         "papers": {"items": [], "next_cursor": None},
         "projects": {"items": [], "next_cursor": None},
         "models": settings_data,
+        "models/discover":{"models":["mock"]},
+        "models/p1/test":profile_data,
         "search": {
             "request_id": "r",
             "items": [hit()],
@@ -122,11 +124,11 @@ async def paid_result_survives_navigation(browser, base):
     page = await open_page(browser, base)
     await page.route("**/api/v1/**", mock)
     await page.goto(base + "/settings")
-    await page.get_by_role("button", name="设置密钥", exact=True).click()
+    await page.get_by_role("button", name="填写 API Key", exact=True).click()
     await page.get_by_label("API Key").fill("mock-credential")
-    await page.get_by_placeholder("至少 10 个字符").fill("test-passphrase")
-    await page.get_by_role("button", name="加密保存并解锁", exact=True).click()
-    await expect(page.get_by_text("已解锁", exact=True)).to_be_visible()
+    await page.get_by_role("button", name="连接", exact=True).click()
+    await page.get_by_role("button", name="验证并保存", exact=True).click()
+    await expect(page.get_by_role("button", name="更换 API Key", exact=True)).to_be_visible()
     await page.locator("aside button.nav").filter(has_text="论文检索").click()
     await page.get_by_label("检索关键词").fill("test")
     await page.get_by_role("button", name="搜索", exact=True).click()
@@ -214,6 +216,13 @@ async def model_profile_edit_and_delete(browser, base):
                 "models": models_data,
             }
             await route.fulfill(json=fixtures[path])
+        elif path == "models/p1/name":
+            assert "x-model-key" not in request.headers
+            assert request.post_data_json == {"previous_name":"配置一","name":"名称更新","revision":1}
+            items[0] = {**items[0], "name":"名称更新"}
+            await route.fulfill(json=items[0])
+        elif path == "models/discover":
+            await route.fulfill(json={"models":["模型一改"]})
         elif request.method == "PATCH" and path == "models/p1":
             body = request.post_data_json
             updated = {
@@ -242,9 +251,26 @@ async def model_profile_edit_and_delete(browser, base):
     await first.get_by_role("button", name="编辑", exact=True).click()
     dialog = page.get_by_role("dialog")
     await expect(dialog.get_by_text("编辑配置")).to_be_visible()
+    await expect(dialog.get_by_label("配置名称")).to_have_value("配置一")
+    for width in (375, 934):
+        await page.set_viewport_size({"width":width, "height":800})
+        await asyncio.sleep(0.35)
+        assert await dialog.evaluate("el=>el.scrollWidth <= el.clientWidth")
+        if width == 934:
+            fields = await dialog.locator("input, select").evaluate_all("els=>els.map(e=>e.getBoundingClientRect())")
+            for a,b in ((0,1),(2,3)):
+                assert fields[a]["y"] == fields[b]["y"]
+                assert fields[a]["height"] == fields[b]["height"]
+    await dialog.get_by_label("配置名称").fill("名称更新")
+    await dialog.get_by_role("button", name="保存名称").click()
+    await expect(dialog).to_be_hidden()
+    assert ("POST","models/discover") not in calls
+    await page.locator("article").filter(has_text="名称更新").get_by_role("button",name="编辑").click()
+    await dialog.get_by_label("API Key").fill("mock-credential")
+    await dialog.get_by_role("button", name="连接", exact=True).click()
     await dialog.get_by_label("配置名称").fill("配置一改")
-    await dialog.get_by_label("模型名称").fill("模型一改")
-    await dialog.get_by_role("button", name="保存修改", exact=True).click()
+    await dialog.get_by_label("选择模型").select_option("模型一改")
+    await dialog.get_by_role("button", name="验证并保存", exact=True).click()
     await expect(dialog).to_be_hidden()
     await expect(
         page.locator("main.preferences article").filter(has_text="配置一改")

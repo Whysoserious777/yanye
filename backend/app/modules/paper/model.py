@@ -6,6 +6,7 @@ from app.infrastructure.database.base import Base, Owned, now, owned_fk, timesta
 
 class Paper(Owned, Base):
     __tablename__ = "paper"
+    venue = col(sa.String(500))
     abstract = col(sa.Text)
     links = col(sa.JSON)
     open_pdf_url = col(sa.Text)

@@ -4,7 +4,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from app.modules.user.schema import Name
 
-Password = Annotated[str, Field(min_length=15, max_length=64)]
+Password = Annotated[str, Field(min_length=8, max_length=16)]
 
 
 class Credentials(BaseModel):
