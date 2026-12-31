@@ -139,7 +139,7 @@ def _prepare(op_id, sid):
             return "run", {
                 "id": op.id,
                 "profile": profile,
-                "rows": rows,
+                "rows": [row for chunk in chunks for row in chunk],
                 "chunks": chunks,
                 "language": language,
             }
@@ -194,13 +194,14 @@ def _answer(op_id, key, sid, prepared):
                 2048,
             )
             chunk_valid = {row.ordinal for row in chunk}
-            cleaned, _ = prompts.sanitize(out["answer"], chunk_valid)
+            cleaned, cited = prompts.sanitize(out["answer"], chunk_valid)
+            used = cited | (set(out.get("used", [])) & chunk_valid)
             fallback.extend(
-                prompts.order_refs(
-                    cleaned, out.get("used", []), chunk_valid, limit=200
-                )
+                prompts.order_refs(cleaned, sorted(used), chunk_valid, limit=200)
             )
-            partials.append({"answer": cleaned, "used": out.get("used", [])})
+            partials.append({"answer": cleaned, "used": used})
+        # 汇总模型不能为未被分块摘要使用的原文新增证据。
+        valid = {ref for part in partials for ref in part["used"]}
         if not _alive(op_id, sid):
             return
         out = _call(profile, key, prompts.merge_prompt(partials, language), 4096)
@@ -228,13 +229,7 @@ def _save(op_id, prepared, text, refs):
                 owner_id=op.owner_id,
                 version_id=op.version_id,
                 parse_id=op.parse_id,
-                paragraph_ordinal=row.ordinal,
-                page_no=row.page_no,
-                bbox=row.bbox,
-                section_path=row.section_path,
-                quote=row.text,
-                start_char=0,
-                end_char=len(row.text),
+                **row.evidence_fields(),
                 kind="summary",
             )
             db.add(evidence)

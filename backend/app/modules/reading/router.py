@@ -42,7 +42,9 @@ def ask(
     user: User,
     request: Request,
 ):
-    return service.ask(db, user, version_id, data, credential(request))
+    return service.ask(
+        db, user, version_id, data, credential(request), request.state.login_session.id
+    )
 
 
 @router.get("/operations/{op_id}")

@@ -3,11 +3,13 @@ from datetime import UTC
 from app.core.exceptions import fail
 from app.infrastructure.database.base import new_id, now
 from app.infrastructure.database.repository import add, owned
+from app.modules.auth.repository import active_session
 from app.modules.llm.model import ModelProfile
 from app.modules.llm.service import invoke, preferences
 from app.modules.paper.model import PaperVersion
 from app.modules.parsing import repository as parse_repo
 from app.modules.parsing.model import Consent, Run
+from app.modules.parsing.service import grant
 from app.modules.task.service import UNKNOWN
 from app.modules.user.service import lock_owner
 
@@ -166,13 +168,13 @@ def _prepare_parse(db, user, version, data):
     active = bool(run and run.state in ("queued", "uploading", "polling"))
     if active and run.batch_id:
         return run, None
-    permission = parse_repo.preference(db, user.id)
+    permission = grant(db, user)
     if not data.approve_parse and (not permission or data.remember_parse):
         fail(409, "CONFIRMATION_REQUIRED", "请确认将此版本的完整 PDF 发送给 MinerU 解析")
     if run and run.error in UNKNOWN and not data.confirm_risk:
         fail(409, "CONFIRM_RISK", "上次上传结果未知，请确认重复提交风险")
     if data.remember_parse and not permission:
-        pref = add(db, Consent(owner_id=user.id))
+        pref = parse_repo.preference(db, user.id) or add(db, Consent(owner_id=user.id))
         pref.grant_id = new_id()
         permission = pref.grant_id
     if not run:
@@ -285,13 +287,18 @@ def operation(db, user, op_id):
     return view_operation(db, op)
 
 
-def ask(db, user, vid, data, key):
+def _check_session(db, user, sid):
+    if not active_session(db, {"sub": user.id, "sid": sid}):
+        fail(409, "SESSION_EXPIRED", ERRORS["SESSION_EXPIRED"])
+
+
+def ask(db, user, vid, data, key, sid):
     version = owned(db, user, PaperVersion, vid)
     question = data.question.strip()
     if not question:
         fail(422, "INVALID_QUESTION", "请输入问题")
     if data.mode == "fulltext":
-        return _ask_fulltext(db, user, version, data, question, key)
+        return _ask_fulltext(db, user, version, data, question, key, sid)
     if not data.selection:
         fail(422, "SELECTION_REQUIRED", "请先在原文中选中要提问的文字")
     text = data.selection.text.strip()
@@ -301,7 +308,8 @@ def ask(db, user, vid, data, key):
     run = repo.parse_run(db, version)
     matches = []
     if run and run.state == "ready":
-        matches = locate(text, repo.paragraphs(db, run.id))
+        matches = locate(text, repo.paragraphs(db, run.id), data.selection.page_no)
+    _check_session(db, user, sid)
     answer = invoke(
         db,
         profile,
@@ -350,7 +358,7 @@ def ask(db, user, vid, data, key):
     )
 
 
-def _ask_fulltext(db, user, version, data, question, key):
+def _ask_fulltext(db, user, version, data, question, key, sid):
     """基于已解析全文分块回答；不要求选段，不创建向量索引。"""
     _, profile = profile_for(db, user, data.profile_id, data.revision)
     run = repo.parse_run(db, version)
@@ -368,6 +376,7 @@ def _ask_fulltext(db, user, version, data, question, key):
 
     partials = []
     for index, chunk in enumerate(chunks, 1):
+        _check_session(db, user, sid)
         out = invoke(
             db,
             profile,
@@ -410,6 +419,7 @@ def _ask_fulltext(db, user, version, data, question, key):
             True,
         )
     else:
+        _check_session(db, user, sid)
         out = invoke(
             db,
             profile,
@@ -425,7 +435,7 @@ def _ask_fulltext(db, user, version, data, question, key):
         sufficient = bool(out.get("sufficient", True))
 
     refs = prompts.order_refs(text, used, valid)
-    paragraphs = {row.ordinal: row for row in rows}
+    paragraphs = {row.ordinal: row for chunk in chunks for row in chunk}
     pairs = []
     for ref in refs:
         row = paragraphs.get(ref)
@@ -437,13 +447,7 @@ def _ask_fulltext(db, user, version, data, question, key):
                 owner_id=user.id,
                 version_id=version.id,
                 parse_id=run.id,
-                paragraph_ordinal=row.ordinal,
-                page_no=row.page_no,
-                bbox=row.bbox,
-                section_path=row.section_path,
-                quote=row.text,
-                start_char=0,
-                end_char=len(row.text),
+                **row.evidence_fields(),
                 kind="fulltext",
             ),
         )

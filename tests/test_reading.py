@@ -287,9 +287,9 @@ def test_summary_long_paper_merges_chunks(api, paper, monkeypatch):
     queue[0]()
     view = success(api.get("operations/" + submitted["operation_id"], headers=auth))
     assert view["state"] == "succeeded"
-    assert view["result"]["summary"] == "合并后的总结 [1][2]"
+    # 第 1 段真实存在，但分片没有引用它，合并时也不能补造引用。
+    assert view["result"]["summary"] == "合并后的总结 〔待补证据〕[2]"
     assert [(e["ref"], e["page_no"]) for e in view["result"]["evidence"]] == [
-        (1, 1),
         (2, 2),
     ]
     summary_prompts = [text for text in calls if "本部分" in text]
@@ -570,3 +570,148 @@ def test_reading_prompts_and_locate(monkeypatch):
         prompts.summary_chunks(large)
     monkeypatch.setattr(prompts, "SUMMARY_MAX_CHUNKS", 3)
     assert len(prompts.summary_chunks(large)) == 3
+
+
+def test_summary_remember_revoke_and_renew(api, paper, monkeypatch):
+    from app.modules.parsing.worker import tick
+
+    auth, create, sent = paper
+    key, pid, _ = setup_model(api, auth, monkeypatch, '{"answer":"摘要 [1]"}')
+    queue = queue_pool(monkeypatch)
+    first, second, third = [
+        create(tag).replace("/parse", "/summary")
+        for tag in ("grant1", "grant2", "grant3")
+    ]
+    approve = {"approve_parse": True, "remember_parse": True}
+    for url, options in ((first, approve), (second, {})):
+        success(summary(api, key, url, pid, **options))
+        assert tick()
+        due()
+        assert tick()
+        queue.pop(0)()
+    assert len(sent) == 2
+    pending = success(summary(api, key, third, pid))
+    success(api.post("me/mineru/revoke", headers=auth))
+    tick()
+    queue.pop(0)()
+    state = success(api.get("operations/" + pending["operation_id"], headers=auth))
+    assert state["state"] == "failed" and state["error_code"] == "CONSENT_REVOKED"
+    denied = summary(api, key, third, pid)
+    assert (
+        denied.status_code == 409 and denied.json()["code"] == "CONFIRMATION_REQUIRED"
+    )
+    assert len(sent) == 2
+    success(summary(api, key, third, pid, **approve))
+    assert tick()
+    due()
+    assert tick()
+    queue.pop(0)()
+    assert len(sent) == 3
+
+
+@pytest.mark.parametrize("logout_at", [1, 3])
+def test_fulltext_logout_stops_before_next_chunk_or_merge(
+    api, paper, monkeypatch, logout_at
+):
+    from app.modules.reading import prompts
+
+    auth, create, sent = paper
+    path = create("logout")
+    parse_ready(api, auth, path, sent)
+    monkeypatch.setattr(prompts, "SUMMARY_CHUNK_TOKENS", 12)
+    requested = []
+
+    def answer(prompt):
+        requested.append(prompt)
+        if len(requested) == logout_at:
+            success(api.post("auth/logout", headers=auth))
+        return '{"answer":"依据 [1]","sufficient":true}'
+
+    key, pid, _ = setup_model(api, auth, monkeypatch, answer)
+    response = api.post(
+        path.replace("/parse", "/ask"),
+        headers=key,
+        json={
+            "profile_id": pid,
+            "revision": 1,
+            "mode": "fulltext",
+            "question": "结论？",
+        },
+    )
+    assert response.status_code == 409 and response.json()["code"] == "SESSION_EXPIRED"
+    assert len(requested) == logout_at
+
+
+def test_repeated_selection_prefers_start_page():
+    from app.modules.reading.locate import locate
+
+    rows = [SimpleNamespace(text="重复文字", page_no=p) for p in (1, 5)]
+    rows.append(SimpleNamespace(text="跨页内容", page_no=6))
+    assert locate("重复文字", rows, 5)[0][0].page_no == 5
+    assert locate("重复文字", rows)[0][0].page_no == 1
+    assert [r.page_no for r, *_ in locate("文字 跨页", rows, 5)] == [5, 6]
+
+
+def test_oversized_paragraph_budget_and_offsets(monkeypatch):
+    from app.modules.reading import prompts
+
+    text = "a" * 90000 + "中文！" * 300
+    rows = [
+        SimpleNamespace(ordinal=1, text=text),
+        SimpleNamespace(ordinal=2, text="尾段"),
+    ]
+    chunks = prompts.summary_chunks(rows)
+    assert len(chunks) == 2
+    for chunk in chunks:
+        assert prompts.estimate(prompts.numbered(chunk)) <= prompts.SUMMARY_CHUNK_TOKENS
+    parts = [piece for chunk in chunks for piece in chunk]
+    assert [piece.ordinal for piece in parts] == [1, 3, 2]
+    assert parts[0].text + parts[1].text == text
+    assert parts[1].start == len(parts[0].text)
+    monkeypatch.setattr(prompts, "SUMMARY_MAX_CHUNKS", 1)
+    with pytest.raises(ValueError, match="TOO_LONG"):
+        prompts.summary_chunks(rows[:1])
+
+
+def test_split_evidence_in_summary_and_fulltext(api, paper, monkeypatch):
+    from app.infrastructure.database.session import Sessions
+    from app.modules.parsing.model import Paragraph, Run
+    from app.modules.reading import prompts
+
+    auth, create, sent = paper
+    path = create("split")
+    parse_ready(api, auth, path, sent)
+    text = "a" * 160 + "结论在此"
+    with Sessions.begin() as db:
+        run = db.query(Run).filter_by(version_id=path.split("/")[1]).one()
+        db.get(Paragraph, (run.id, 1)).text = text
+    monkeypatch.setattr(prompts, "SUMMARY_CHUNK_TOKENS", 50)
+
+    def answer(prompt):
+        if "[4]" in prompt:
+            return '{"answer":"结论 [4]","used":[4]}'
+        return '{"answer":"未说明","sufficient":false}'
+
+    key, pid, _ = setup_model(api, auth, monkeypatch, answer)
+    queue = queue_pool(monkeypatch)
+    op = success(summary(api, key, path.replace("/parse", "/summary"), pid))
+    queue.pop(0)()
+    view = success(api.get("operations/" + op["operation_id"], headers=auth))
+    result = success(
+        api.post(
+            path.replace("/parse", "/ask"),
+            headers=key,
+            json={
+                "profile_id": pid,
+                "revision": 1,
+                "mode": "fulltext",
+                "question": "结论？",
+            },
+        )
+    )
+    for response in (view["result"], result):
+        [item] = response["evidence"]
+        assert item["ref"] == 4 and item["paragraph_ordinal"] == 1
+        assert item["page_no"] == 1 and item["bbox"] == [1, 2, 30, 50]
+        assert 0 < item["start_char"] < item["end_char"] == len(text)
+        assert item["quote"] == text[item["start_char"] :]

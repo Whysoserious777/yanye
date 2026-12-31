@@ -28,7 +28,7 @@ def _mapped(text):
     return "".join(chars), indexes
 
 
-def locate(selection, rows):
+def locate(selection, rows, page_no=None):
     """返回 [(段落, start, end, quote)]；选段跨段时按段拆分，找不到时返回空列表。"""
     needle = normalize(selection)
     if not needle:
@@ -47,7 +47,17 @@ def locate(selection, rows):
         pieces.append(norm)
         offset += len(norm)
     combined = "".join(pieces)
-    at = combined.find(needle)
+    # 只限制匹配起点，选段末尾仍可跨段、跨页。
+    at = -1
+    if page_no is not None:
+        for row, start, length, _ in spans:
+            if row.page_no != page_no:
+                continue
+            at = combined.find(needle, start, start + length + len(needle) - 1)
+            if at >= 0:
+                break
+    if at < 0:
+        at = combined.find(needle)
     if at < 0:
         return []
     end = at + len(needle)

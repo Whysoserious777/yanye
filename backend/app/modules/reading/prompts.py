@@ -1,6 +1,12 @@
 """构造阅读助手提示词，校验并清理模型返回的证据编号。"""
 
 import re
+from dataclasses import dataclass
+from itertools import count
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from app.modules.parsing.model import Paragraph
 
 CITE = re.compile(r"\[(\d{1,6})\]")
 LANGUAGES = {"zh": "简体中文", "en": "English"}
@@ -130,15 +136,61 @@ def no_evidence(language):
     return "在论文全文中未找到足以回答该问题的依据。"
 
 
+@dataclass(frozen=True)
+class Passage:
+    # ordinal 仅用于模型引用，持久化时始终回到原段落和原文区间。
+    ordinal: int
+    source: "Paragraph"
+    start: int
+    text: str
+
+    def evidence_fields(self):
+        return {
+            "paragraph_ordinal": self.source.ordinal,
+            "page_no": self.source.page_no,
+            "bbox": self.source.bbox,
+            "section_path": self.source.section_path,
+            "quote": self.text,
+            "start_char": self.start,
+            "end_char": self.start + len(self.text),
+        }
+
+
+def _passages(rows):
+    extra = count(max((row.ordinal for row in rows), default=0) + 1)
+    for row in rows:
+        start = 0
+        while start < len(row.text):
+            ref = row.ordinal if start == 0 else next(extra)
+            # 每个字符至少占一个字节，限制搜索窗口以免反复复制整篇原文。
+            high = min(len(row.text), start + 3 * SUMMARY_CHUNK_TOKENS)
+            end = start
+            # 普通段落只估算一次，超限时二分查找可放入一个分块的最长前缀。
+            mid = high
+            while end < high:
+                cost = estimate(f"[{ref}] {row.text[start:mid]}") + 4
+                if cost <= SUMMARY_CHUNK_TOKENS:
+                    end = mid
+                    accepted_cost = cost
+                else:
+                    high = mid - 1
+                mid = (end + high + 1) // 2
+            if end == start:
+                raise ValueError("TOO_LONG")
+            yield Passage(ref, row, start, row.text[start:end]), accepted_cost
+            start = end
+
+
 def summary_chunks(rows):
     """按估算体积切分段落，尽量在段落边界处切开；过长时明确拒绝。"""
     chunks = []
     current = []
     used = 0
-    for row in rows:
-        cost = estimate(f"[{row.ordinal}] {row.text}") + 4
+    for row, cost in _passages(rows):
         if current and used + cost > SUMMARY_CHUNK_TOKENS:
             chunks.append(current)
+            if len(chunks) >= SUMMARY_MAX_CHUNKS:
+                raise ValueError("TOO_LONG")
             current, used = [], 0
         current.append(row)
         used += cost
