@@ -4,6 +4,7 @@ from hashlib import sha256
 from app.core.exceptions import fail
 from app.infrastructure.database.base import now
 from app.infrastructure.database.repository import owned
+from app.modules.knowledge.model import schedule_removal
 
 from . import repository as repo
 from .model import Job
@@ -84,6 +85,8 @@ def decide(db, user, job_id, action, data):
         fail(409, "TRANSLATE_APPROVAL", "请从译文页重新授权")
     if job.kind == "parse" and action in ("retry", "continue"):
         fail(409, "PARSE_APPROVAL", "请在原文阅读页重新确认解析")
+    if job.kind == "index" and not job.completed and action in ("retry", "continue"):
+        fail(409, "INDEX_APPROVAL", "请在原文阅读页重试向量化")
     if job.attempt != data.attempt:
         conflict()
     values = {"unread": False}
@@ -109,6 +112,8 @@ def decide(db, user, job_id, action, data):
         step = "pending"
     if not repo.change(db, job, **values):
         conflict()
+    if job.kind == "index" and action == "cancel" and job.completed:
+        schedule_removal(db, job.id, job.state == "running")
     if step:
         repo.mark_step(db, job, step)
     db.commit()

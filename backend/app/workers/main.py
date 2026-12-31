@@ -1,7 +1,10 @@
 import logging
 import time
+from concurrent.futures import ThreadPoolExecutor
 
 from app.infrastructure.database.session import Sessions, check_database
+from app.modules.knowledge import worker as knowledge
+from app.modules.knowledge.service import enqueue_ready
 from app.modules.parsing.worker import tick
 from app.modules.reading.repository import recover as recover_reading
 from app.modules.storage.service import cleanup
@@ -13,6 +16,8 @@ from .executor import claim, execute
 def main():
     check_database()
     next_cleanup = 0.0
+    pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="knowledge")
+    pending = None
     while True:
         try:
             if time.monotonic() >= next_cleanup:
@@ -23,6 +28,18 @@ def main():
                     recover(db)
                     recover_reading(db)
             tick()
+            if pending is None or pending.done():
+                if pending:
+                    finished, pending = pending, None
+                    finished.result()
+                with Sessions() as db:
+                    enqueue_ready(db)
+                work = knowledge.claim()
+                pending = (
+                    pool.submit(knowledge.execute, *work)
+                    if work
+                    else pool.submit(knowledge.cleanup)
+                )
             ticket = claim()
             if ticket:
                 execute(*ticket)

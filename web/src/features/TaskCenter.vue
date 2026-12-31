@@ -237,6 +237,8 @@ async function perform(job?: Job, action = "") {
               ><i v-if="job.unread" aria-label="未读" />{{
                 job.kind === "translate"
                   ? "全文翻译 · " + job.scenario
+                  : job.kind === "index"
+                    ? "准备全文检索 · " + job.scenario
                   : job.kind === "parse"
                     ? "论文解析 · " + job.scenario
                     : "模拟任务 · " + scenarios[job.scenario]
@@ -263,7 +265,7 @@ async function perform(job?: Job, action = "") {
             继续
           </button>
           <button
-            v-if="job.state === 'failed' && job.kind === 'mock'"
+            v-if="job.state === 'failed' && (job.kind === 'mock' || (job.kind === 'index' && job.completed > 0))"
             :disabled="busy"
             @click="perform(job, 'retry')"
           >
@@ -290,6 +292,9 @@ async function perform(job?: Job, action = "") {
       <p v-if="job.error_code === 'MOCK_FAILED'" class="failed">
         模拟处理失败，重试将从第 2 步继续。
       </p>
+      <p v-if="job.kind === 'index' && job.state === 'failed'" class="failed">
+        {{ job.completed ? "全文检索准备失败，请稍后重试，已完成的进度会保留。" : "解析未完成，请在原文阅读页重试解析。" }}
+      </p>
       <p v-if="job.kind === 'parse' && job.state === 'failed'" class="failed">
         解析未完成，请在对应论文的原文阅读页查看原因并重试。
       </p>
@@ -305,7 +310,9 @@ async function perform(job?: Job, action = "") {
         <ol>
           <li v-for="step in detail.steps" :key="step.index">
             {{
-              (job.kind === "parse"
+              (job.kind === "index"
+                ? ["解析原文", "整理原文片段", "检查检索结果"]
+                : job.kind === "parse"
                 ? ["核对授权", "上传原件", "提取段落"]
                 : ["准备材料", "模拟处理", "保存结果"])[step.index]
             }}

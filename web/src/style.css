@@ -880,6 +880,7 @@ button.primary.confirm-delete:hover {
   }
   .toolbar {
     gap: 7px;
+    flex-wrap: wrap;
     margin-top: 20px;
   }
   .search,

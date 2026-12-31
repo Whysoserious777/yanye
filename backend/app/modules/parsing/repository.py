@@ -49,6 +49,9 @@ def waiting_operations(db, run):
 
 
 def progress(db, job, n, state, error=None):
+    # 向量化的第一步涵盖完整解析，成功后交回索引队列。
+    if job.kind == "index":
+        n, state = (1, "queued") if state == "succeeded" else (0, state)
     job.completed = n
     job.state = state
     job.attempt = 1

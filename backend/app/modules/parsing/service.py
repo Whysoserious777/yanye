@@ -58,6 +58,12 @@ def submit(db, user, vid, data, key):
         return view(old)
     if run and run.state == "ready":
         return {"state": "ready"}
+    run, permission = prepare(db, user, version, run, data)
+    return create_job(db, user, version, data, key, digest, run, permission)
+
+
+def prepare(db, user, version, run, data):
+    """在已锁定账号和版本的事务中核对授权，复用同一解析批次。"""
     permission = grant(db, user)
     if not data.approve and (not permission or data.remember):
         fail(
@@ -76,6 +82,10 @@ def submit(db, user, vid, data, key):
         run.error = None
         run.polls = 0
         run.next_poll_at = now()
+    return run, permission
+
+
+def create_job(db, user, version, data, key, digest, run, permission):
     job = insert(
         db,
         Job(

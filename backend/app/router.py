@@ -1,6 +1,7 @@
 from fastapi import APIRouter
 
 from app.modules.auth.router import router as auth_router
+from app.modules.knowledge.router import router as knowledge_router
 from app.modules.llm.router import router as llm_router
 from app.modules.paper.router import router as paper_router
 from app.modules.parsing.router import router as parsing_router
@@ -14,6 +15,7 @@ from app.modules.user.router import router as user_router
 
 router = APIRouter(prefix="/api/v1")
 router.include_router(search_router)
+router.include_router(knowledge_router)
 router.include_router(llm_router)
 router.include_router(auth_router)
 router.include_router(user_router)

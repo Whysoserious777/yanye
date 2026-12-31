@@ -2,6 +2,7 @@
 
 from app.infrastructure.database.base import Base
 from app.modules.auth import model as auth
+from app.modules.knowledge import model as knowledge
 from app.modules.llm import model as llm
 from app.modules.paper import model as paper
 from app.modules.parsing import model as parsing
@@ -15,6 +16,7 @@ from app.modules.user import model as user
 __all__ = [
     "Base",
     "auth",
+    "knowledge",
     "llm",
     "paper",
     "parsing",

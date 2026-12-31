@@ -12,13 +12,14 @@ import {
 import { api, useLibrary, errorText, type Paper } from "../app/data"
 import Translation from "./Translation.vue"
 import ParsePanel from "./ParsePanel.vue"
+import IndexPanel from "./IndexPanel.vue"
 import SummaryPanel from "./SummaryPanel.vue"
 import QaPanel from "./QaPanel.vue"
 import { validBox } from "./reading"
 import Sample from "../shared/Sample.vue"
 import type { PDFDocumentLoadingTask, PDFDocumentProxy } from "pdfjs-dist"
 const parsed = ref(false)
-const props = defineProps<{ paper: Paper; version: string }>()
+const props = defineProps<{ paper: Paper; version: string; initialPage?: number; initialBox?: number[] | null }>()
 defineEmits<{ close: [] }>()
 const db = useLibrary()
 const sample = db.demo && !db.files.has(props.version)
@@ -182,6 +183,7 @@ onMounted(async () => {
     status.value = ""
     document.addEventListener("selectionchange", onSelection)
     await fit()
+    if (props.initialPage) jump(props.initialPage, props.initialBox)
     if (host.value) resize.observe(host.value)
   } catch {
     status.value = "暂时无法显示该文档，请检查 PDF 文件或下载原件。"
@@ -210,6 +212,7 @@ onBeforeUnmount(() => {
           :version="version"
           :refresh="parseTick"
           @ready="parsed = true" />
+        <IndexPanel v-if="!db.demo" :version="version" @parse="parseTick++" />
         <SummaryPanel
           v-if="!db.demo"
           :key="version + 'summary'"
@@ -368,7 +371,7 @@ form input {
 form input:focus {
   outline: 2px solid #167965;
 }
-@media (max-width: 840px) {
+@media (max-width: 1080px) {
   .reader header {
     flex-wrap: wrap;
     height: auto;

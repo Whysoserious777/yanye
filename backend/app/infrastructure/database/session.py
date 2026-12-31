@@ -36,4 +36,5 @@ def check_database():
         conn.execute(text("SELECT 1 FROM translation LIMIT 1"))
         conn.execute(text("SELECT 1 FROM short_operation LIMIT 1"))
         conn.execute(text("SELECT 1 FROM evidence LIMIT 1"))
+        conn.execute(text("SELECT 1 FROM index_run LIMIT 1"))
         conn.execute(text("SELECT 1 FROM pending_pdf_removal LIMIT 1"))

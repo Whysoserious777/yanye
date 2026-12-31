@@ -420,7 +420,7 @@ async function save() {
                   ? candidates.length
                     ? "请选择课题"
                     : "没有可关联的课题，请先新建"
-                  : "仅存入个人论文库"
+                  : "仅保存到我的论文"
               }}
             </option>
             <option v-for="p in candidates" :value="p.id" :key="p.id">

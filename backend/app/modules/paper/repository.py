@@ -1,5 +1,6 @@
 from sqlalchemy import delete, select
 
+from app.modules.knowledge.model import schedule_removal
 from app.modules.paper.model import CurrentVersion, Paper, PaperSource, PaperVersion
 from app.modules.parsing.model import Paragraph, Run, Waiter
 from app.modules.project.model import ProjectPaper
@@ -102,16 +103,20 @@ def remove_paper(db, paper):
         )
     )
     if runs:
-        jobs = db.scalars(
-            select(Job.id)
+        jobs = db.execute(
+            select(Job.id, Job.kind, Job.state)
             .join(Waiter, Waiter.job_id == Job.id)
             .where(
                 Waiter.parse_id.in_(runs),
                 Job.owner_id == paper.owner_id,
-                Job.kind == "parse",
+                Job.kind.in_(("parse", "index")),
             )
             .with_for_update()
         ).all()
+        for jid, kind, state in jobs:
+            if kind == "index" and state != "cancelled":
+                schedule_removal(db, jid, state == "running")
+        jobs = [jid for jid, _, _ in jobs]
         translated = db.scalars(
             select(Job.id)
             .join(Translation)

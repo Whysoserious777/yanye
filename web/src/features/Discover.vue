@@ -62,7 +62,32 @@ const active = ref<Query>(),
   loading = ref(false),
   failure = ref("")
 const rows = computed(() => results.value?.items || [])
+const order = ref("relevance")
+const ranked = ref<Hit[]>()
+const ranking = ref(false)
+async function rank() {
+  if (ranked.value || !active.value || !rows.value.length || db.demo) return
+  const request = serial
+  ranking.value = true
+  try {
+    const items = rows.value
+    const { data } = await api.post<{ order: number[] }>("/search/rank", {
+      query: expanded.value || active.value.query, items,
+    }, {timeout: 90000})
+    if (request === serial) ranked.value = data.order.map(i => items[i])
+  } catch (e) {
+    if (request !== serial) return
+    if (order.value === "vector") order.value = "relevance"
+    ElMessage.warning(errorText(e))
+  } finally {
+    if (request === serial) ranking.value = false
+  }
+}
+watch(() => order.value, value => {
+  if (value === "vector") void rank()
+})
 const sorted = computed(() => {
+  if (order.value === "vector" && ranked.value) return ranked.value
   if (order.value === "year")
     return [...rows.value].sort((a, b) => (b.year || 0) - (a.year || 0))
   if (order.value === "citation")
@@ -72,7 +97,6 @@ const sorted = computed(() => {
   return rows.value
 })
 const selected = ref<string[]>([]),
-  order = ref("relevance"),
   expandedRows = ref<string[]>([])
 const checked = computed(() =>
   rows.value.filter((hit) => selected.value.includes(hit.ticket)),
@@ -81,7 +105,7 @@ const chosen = ref(10)
 const scope = computed(() =>
   checked.value.length
     ? checked.value
-    : rows.value.slice(
+    : (ranked.value || rows.value).slice(
         0,
         Math.min(50, Math.max(1, Math.floor(+chosen.value || 1))),
       ),
@@ -89,7 +113,7 @@ const scope = computed(() =>
 const range = computed(() =>
   checked.value.length
     ? "勾选的 " + checked.value.length + " 篇"
-    : "检索相关性前 " + scope.value.length + " 篇",
+    : (ranked.value ? "语义相关性前 " : "检索相关性前 ") + scope.value.length + " 篇",
 )
 const responses = ref<Record<string, Assessment>>({}),
   saved = ref<Record<string, Saved>>({}),
@@ -108,7 +132,7 @@ const preview = ref<{
 }>()
 const confirming = ref(false)
 const running = computed(
-  () => loading.value || modelBusy.value || !!adding.value,
+  () => loading.value || modelBusy.value || ranking.value || !!adding.value,
 )
 const external = computed(
   () =>
@@ -182,6 +206,9 @@ async function search() {
   const [lo, hi] = args.year_range
   if (lo && hi && lo > hi) return ElMessage.warning("起始年份不能晚于截止年份")
   const request = ++serial
+  ranked.value = undefined
+  ranking.value = false
+  order.value = "relevance"
   preview.value = undefined
   failure.value = ""
   loading.value = true
@@ -218,6 +245,15 @@ async function prepare(kind: Payload["kind"]) {
       ? question.value
       : expanded.value || active.value?.query || ""
   ).trim()
+  if (kind === "screen" && !checked.value.length && !db.demo) {
+    const request = serial
+    await rank()
+    if (!live || current !== activation || request !== serial) return
+    if (!ranked.value) {
+      modelError.value = "语义排序不可用，请手动勾选要筛选的论文。"
+      return
+    }
+  }
   const items = kind === "screen" ? scope.value : []
   if (!query || (kind === "screen" && !items.length)) return
   modelError.value = ""
@@ -560,7 +596,7 @@ function tryTip(tip: string) {
             ? incomplete
               ? "未完成的来源可能还有匹配论文，请稍后重试或检查来源状态。"
               : "试试缩短关键词，或放宽年份、语言限制。"
-            : "关键词检索无需 API Key。加入论文库时会尝试获取公开全文。"
+            : "关键词检索无需 API Key。保存到我的论文时会尝试获取公开全文。"
         }}
       </p>
       <div v-if="!natural" class="suggestions">
@@ -576,8 +612,9 @@ function tryTip(tip: string) {
     <template v-else>
       <div class="result-bar">
         <strong>{{ rows.length }} 篇论文</strong>
-        <select v-model="order" aria-label="排序">
+        <select v-model="order" aria-label="排序" :disabled="running">
           <option value="relevance">检索相关性</option>
+          <option v-if="!db.demo" value="vector">语义相关性</option>
           <option value="year">发表时间</option>
           <option value="citation">引用次数</option>
         </select>
@@ -591,7 +628,7 @@ function tryTip(tip: string) {
           <BookmarkPlus />收藏所选 {{ selected.length }} 篇
         </button>
         <label v-else
-          >相关性前
+          >{{ db.demo ? "相关性前" : "语义相关性前" }}
           <input
             type="number"
             min="1"
@@ -611,7 +648,7 @@ function tryTip(tip: string) {
           "
           @click="prepare('screen')"
         >
-          <Sparkles />{{ modelBusy ? "处理中…" : "AI 智能筛选" }}
+          <Sparkles />{{ ranking ? "语义排序中…" : modelBusy ? "处理中…" : "AI 智能筛选" }}
         </button>
       </div>
       <section
@@ -706,7 +743,7 @@ function tryTip(tip: string) {
           :disabled="running"
           @click="collect([hit])"
         >
-          <BookmarkPlus />{{ adding === hit.ticket ? "获取中…" : "加入论文库" }}
+          <BookmarkPlus />{{ adding === hit.ticket ? "获取中…" : "保存到我的论文" }}
         </button>
         <div v-else class="collected">
           <span><Check />已入库</span

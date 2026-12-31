@@ -39,6 +39,7 @@ import TaskCenter from "./TaskCenter.vue"
 import ModelSettings from "./ModelSettings.vue"
 import { initDemo } from "../app/demo"
 import Reader from "./Reader.vue"
+import KnowledgeSearch from "./KnowledgeSearch.vue"
 import Editor from "./Editor.vue"
 import Sample from "../shared/Sample.vue"
 const route = useRoute(),
@@ -50,7 +51,7 @@ const query = ref(""),
   menu = ref(""),
   mode = ref(""),
   focus = ref<Paper>(),
-  reader = ref<{ paper: Paper; version: string }>()
+  reader = ref<{ paper: Paper; version: string; initialPage?: number; initialBox?: number[] | null }>()
 const toggle = ref(false),
   page = ref(1),
   shelf = ref(true),
@@ -116,7 +117,7 @@ function navigate(path: string) {
   router.push((db.demo ? "/demo" : "") + path)
 }
 const nav = computed(() => [
-  { id: "", name: "全部论文", icon: LibraryBig, count: db.papers.length },
+  { id: "", name: "我的论文", icon: LibraryBig, count: db.papers.length },
   { id: "recent", name: "最近阅读", icon: Clock3, count: recent.value.length },
   {
     id: "missing",
@@ -232,6 +233,10 @@ async function poll() {
 watch(reader, (current, old) => {
   if (!current && old) void refreshStatus(old.paper)
 })
+function openFragment(paper: Paper, initialPage: number, initialBox: number[] | null) {
+  read(paper)
+  if (reader.value) Object.assign(reader.value, { initialPage, initialBox })
+}
 function read(paper: Paper) {
   const version = paper.current_version_id
   mode.value = ""
@@ -299,7 +304,7 @@ const tone = (id: string) =>
     <aside>
       <div class="brand"><img src="/leaf.svg" alt="" />研页</div>
       <div class="sidebody">
-        <h3>个人论文库</h3>
+        <h3>工作台</h3>
         <button
           class="nav"
           :class="{ selected: section === '论文检索' }"
@@ -373,7 +378,7 @@ const tone = (id: string) =>
           <PanelLeft />
         </button>
         <span class="crumb">{{
-          section ? "工作台" : project ? "研究课题" : "个人论文库"
+          project ? "研究课题" : "工作台"
         }}</span><ChevronRight class="crumb" />
         <strong class="truncate">{{ heading }}</strong>
         <span class="flex-1" />
@@ -445,6 +450,9 @@ const tone = (id: string) =>
             </button>
           </div>
         </section>
+        <p v-if="!active" class="mt-3 text-sm text-slate-500">
+          这里汇集了你上传的 PDF、收藏的题录和从检索结果保存的论文。PDF 解析完成后会自动加入全文检索。
+        </p>
         <p v-if="project?.goal" class="mt-3">{{ project.goal }}</p>
         <section v-if="!active && recent.length && !query" class="recent">
           <button class="subhead" @click="shelf = !shelf">
@@ -483,6 +491,7 @@ const tone = (id: string) =>
               aria-label="搜索论文"
             /><kbd v-if="!query">Ctrl K</kbd>
           </div>
+          <KnowledgeSearch v-if="!db.demo" @open="openFragment" />
           <label class="sort"
             ><ArrowDownWideNarrow /><select v-model="sort" aria-label="排序">
               <option value="new">

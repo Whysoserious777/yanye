@@ -235,10 +235,10 @@ function jump(page: number, box: number[] | null) {
         </button>
       </div>
       <p v-if="mode === 'fulltext'" class="hint">
-        全文问答会读取当前版本已解析的全文，可能分多次调用模型，耗时和费用高于选段问答；不会创建向量索引。论文尚未解析时，请先点击阅读器顶部的「解析」。
+        全文问答会读取当前版本已解析的全文，可能分多次调用模型，耗时和费用高于选段问答。论文尚未解析时，请先点击阅读器顶部的「解析」。
       </p>
       <p v-else class="hint">
-        回答只使用你选择的原文片段，不读取论文其他部分，也不会触发向量化或上传全文。
+        回答只使用你选择的原文片段，不读取论文其他部分，也不会上传全文。
       </p>
       <article v-if="result" class="result" aria-label="回答结果">
         <p v-if="!result.sufficient" class="warn" role="status">

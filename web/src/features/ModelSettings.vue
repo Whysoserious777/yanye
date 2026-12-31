@@ -190,6 +190,9 @@ function commit() {
     ElMessage.success("模型与费用偏好已保存")
   })
 }
+function needsKey(p: Profile) {
+  return !db.demo && !saved.value.includes(p.id)
+}
 function inUse(p: Profile) {
   return (
     state.value.main_profile_id === p.id ||
@@ -361,7 +364,10 @@ function act() {
             <div class="heading">
               <strong>{{ p.name }}</strong>
               <span v-if="!p.tested" class="status missing">待测试</span>
-              <span v-if="inUse(p)" class="status">使用中</span>
+              <span v-else-if="needsKey(p)" class="status missing">
+                需重新填写 API Key
+              </span>
+              <span v-else-if="inUse(p)" class="status">使用中</span>
             </div>
             <p>{{ p.model }}</p>
           </div>
@@ -404,7 +410,7 @@ function act() {
           <select v-model="state.main_profile_id">
             <option :value="null">暂不指定</option>
             <option v-for="p of available" :key="p.id" :value="p.id">
-              {{ p.name }} · {{ p.model }}
+              {{ p.name }} · {{ p.model }}{{ needsKey(p) ? "（需重新填写 API Key）" : "" }}
             </option>
           </select>
         </label>
@@ -420,7 +426,7 @@ function act() {
             >
               <option value="">继承主模型</option>
               <option v-for="p of available" :key="p.id" :value="p.id">
-                {{ p.name }}
+                {{ p.name }}{{ needsKey(p) ? "（需重新填写 API Key）" : "" }}
               </option>
             </select>
           </label>
