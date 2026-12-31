@@ -1,19 +1,25 @@
 <script setup lang="ts">
-import { computed } from "vue"
-import { citeSegments } from "./reading"
+import TranslatedText from "./TranslatedText.vue";
+import { computed } from "vue";
+import { citeSegments } from "./reading";
 
-const props = defineProps<{ text: string; refs: number[] }>()
-const emit = defineEmits<{ cite: [number] }>()
-const parts = computed(() => citeSegments(props.text, props.refs))
+const props = defineProps<{ text: string; refs: number[] }>();
+const emit = defineEmits<{ cite: [number] }>();
+const parts = computed(() => citeSegments(props.text, props.refs));
 </script>
 <template>
-  <span class="cited"><template v-for="(part, i) in parts" :key="i"><button
+  <span class="cited"
+    ><template v-for="(part, i) in parts" :key="i"
+      ><button
         v-if="part.ref"
         type="button"
         class="cite"
         :aria-label="'查看证据 ' + part.ref"
         @click="emit('cite', part.ref)"
-      >[{{ part.ref }}]</button><template v-else>{{ part.text }}</template></template></span>
+      >
+        [{{ part.ref }}]</button
+      ><TranslatedText v-else :text="part.text" /></template
+  ></span>
 </template>
 <style scoped>
 .cited {

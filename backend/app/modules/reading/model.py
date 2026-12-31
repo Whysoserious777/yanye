@@ -44,4 +44,33 @@ class Evidence(Owned, Base):
     start_char = col(sa.Integer)
     end_char = col(sa.Integer)
     kind = col(sa.String(24), nullable=False)
-    __table_args__ = (sa.Index("ix_evidence_version", "version_id", "paragraph_ordinal"),)
+    __table_args__ = (
+        sa.Index("ix_evidence_version", "version_id", "paragraph_ordinal"),
+    )
+
+
+class Conversation(Owned, Base):
+    __tablename__ = "reading_conversation"
+    version_id = col(
+        uid(),
+        sa.ForeignKey("paper_version.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    title = col(sa.String(80), nullable=False)
+    archived = col(sa.Boolean, default=False, nullable=False)
+    updated_at = col(timestamp, default=now, nullable=False)
+
+
+class Turn(Base):
+    __tablename__ = "reading_turn"
+    conversation_id = col(
+        uid(),
+        sa.ForeignKey("reading_conversation.id", ondelete="CASCADE"),
+        primary_key=True,
+    )
+    number = col(sa.Integer, primary_key=True)
+    question = col(sa.Text, nullable=False)
+    selection = col(sa.JSON)
+    result = col(sa.JSON, nullable=False)
+    created_at = col(timestamp, default=now, nullable=False)

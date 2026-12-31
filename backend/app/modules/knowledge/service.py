@@ -114,3 +114,27 @@ def submit(version_id, data, db, user, idempotency_key):
         job.completed = 1
     db.commit()
     return view(job)
+
+
+def retrieve(db, owner, version, question):
+    run = repo.ready_run(db, owner, version)
+    if not run:
+        job = repo.latest(db, owner, version)
+        if job and job.state in ("failed", "cancelled"):
+            fail(
+                409, "INDEX_STOPPED", "全文检索准备失败或已取消，请在阅读页重试或恢复。"
+            )
+        fail(409, "INDEX_PENDING", "正在准备全文检索，请稍后再问，或先使用选段问答。")
+    db.commit()
+    expr = store.scope(owner, [version], [run])
+    try:
+        vector = embedding.embed([question])[0]
+    except (OSError, ValueError, KeyError, TypeError, OverflowError, IndexError):
+        vector = None
+    routes = []
+    keys = store.search(expr, vector, question, routes=routes)
+    if not routes:
+        fail(503, "SEARCH_UNAVAILABLE", "全文检索暂不可用，请稍后重试或使用选段问答。")
+    rows = repo.context(db, owner, version, run, keys)
+    method = "hybrid" if len(routes) == 2 else routes[0]
+    return run, method, rows

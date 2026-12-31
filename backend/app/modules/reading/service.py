@@ -4,6 +4,8 @@ from app.core.exceptions import fail
 from app.infrastructure.database.base import new_id, now
 from app.infrastructure.database.repository import add, owned
 from app.modules.auth.repository import active_session
+from app.modules.knowledge import repository as knowledge_repo
+from app.modules.knowledge.service import retrieve
 from app.modules.llm.model import ModelProfile
 from app.modules.llm.service import invoke, preferences
 from app.modules.paper.model import PaperVersion
@@ -13,7 +15,7 @@ from app.modules.parsing.service import grant
 from app.modules.task.service import UNKNOWN
 from app.modules.user.service import lock_owner
 
-from . import prompts
+from . import chat, prompts
 from . import repository as repo
 from .locate import locate
 from .model import Evidence, ShortOperation
@@ -170,7 +172,9 @@ def _prepare_parse(db, user, version, data):
         return run, None
     permission = grant(db, user)
     if not data.approve_parse and (not permission or data.remember_parse):
-        fail(409, "CONFIRMATION_REQUIRED", "请确认将此版本的完整 PDF 发送给 MinerU 解析")
+        fail(
+            409, "CONFIRMATION_REQUIRED", "请确认将此版本的完整 PDF 发送给 MinerU 解析"
+        )
     if run and run.error in UNKNOWN and not data.confirm_risk:
         fail(409, "CONFIRM_RISK", "上次上传结果未知，请确认重复提交风险")
     if data.remember_parse and not permission:
@@ -294,11 +298,20 @@ def _check_session(db, user, sid):
 
 def ask(db, user, vid, data, key, sid):
     version = owned(db, user, PaperVersion, vid)
+    history = chat.context(db, user, version.id, data)
+    result = _answer_question(db, user, version, data, key, sid, history)
+    if data.save_history or data.conversation_id:
+        _check_session(db, user, sid)
+        return chat.save(db, user, version.id, data, result)
+    return result
+
+
+def _answer_question(db, user, version, data, key, sid, history):
     question = data.question.strip()
     if not question:
         fail(422, "INVALID_QUESTION", "请输入问题")
-    if data.mode == "fulltext":
-        return _ask_fulltext(db, user, version, data, question, key, sid)
+    if data.mode in ("fulltext", "retrieval"):
+        return _ask_fulltext(db, user, version, data, question, key, sid, history)
     if not data.selection:
         fail(422, "SELECTION_REQUIRED", "请先在原文中选中要提问的文字")
     text = data.selection.text.strip()
@@ -315,7 +328,7 @@ def ask(db, user, vid, data, key, sid):
         profile,
         "ask",
         key,
-        prompts.ask_prompt(text, question, data.language),
+        prompts.ask_prompt(text, chat.followup(question, history), data.language),
         2048,
     )
     cleaned, _ = prompts.sanitize(answer["answer"], {1})
@@ -358,14 +371,16 @@ def ask(db, user, vid, data, key, sid):
     )
 
 
-def _ask_fulltext(db, user, version, data, question, key, sid):
-    """基于已解析全文分块回答；不要求选段，不创建向量索引。"""
+def _ask_fulltext(db, user, version, data, question, key, sid, history):
+    """阅读器默认检索当前版本，兼容旧客户端的全文分块请求。"""
     _, profile = profile_for(db, user, data.profile_id, data.revision)
     run = repo.parse_run(db, version)
     if run is None or run.state in ("failed", "cancelled"):
         fail(409, "PARSE_REQUIRED", ERRORS["PARSE_REQUIRED"])
     if run.state != "ready":
         fail(409, "PARSE_PENDING", ERRORS["PARSE_PENDING"])
+    if data.mode == "retrieval":
+        return _ask_retrieved(db, user, version, run, data, question, key, sid, history)
     rows = repo.paragraphs(db, run.id)
     if not rows:
         fail(422, "NO_TEXT", "没有可用于问答的论文正文")
@@ -382,9 +397,7 @@ def _ask_fulltext(db, user, version, data, question, key, sid):
             profile,
             "ask",
             key,
-            prompts.fulltext_prompt(
-                chunk, question, data.language, index, len(chunks)
-            ),
+            prompts.fulltext_prompt(chunk, question, data.language, index, len(chunks)),
             2048,
         )
         if not out.get("sufficient", True):
@@ -436,6 +449,59 @@ def _ask_fulltext(db, user, version, data, question, key, sid):
 
     refs = prompts.order_refs(text, used, valid)
     paragraphs = {row.ordinal: row for chunk in chunks for row in chunk}
+    return _save_answer(
+        db, user, version, run, data, text, sufficient, refs, paragraphs
+    )
+
+
+def _ask_retrieved(db, user, version, run, data, question, key, sid, history):
+    query = question
+    if history and len(question) < 120:
+        query += " " + history[-1]["question"][:180]
+    batch, method, pieces = retrieve(db, user.id, version.id, query)
+
+    def check_scope():
+        _check_session(db, user, sid)
+        if knowledge_repo.ready_run(db, user.id, version.id) != batch:
+            fail(409, "INDEX_CHANGED", "论文版本或检索内容已变化，请重新打开论文。")
+
+    check_scope()
+    rows = [
+        prompts.Passage(i, source, start, source.text[start:end])
+        for i, (source, start, end) in enumerate(pieces, 1)
+    ]
+    text = (
+        "The retrieved passages provide insufficient evidence."
+        if data.language == "en"
+        else "本次检索到的片段不足以回答这个问题。"
+    )
+    refs = []
+    paragraphs = {row.ordinal: row for row in rows}
+    if rows:
+        _, profile = profile_for(db, user, data.profile_id, data.revision)
+        out = invoke(
+            db,
+            profile,
+            "ask",
+            key,
+            prompts.retrieval_prompt(
+                rows, chat.followup(question, history), data.language
+            ),
+            2048,
+        )
+        check_scope()
+        if out["sufficient"]:
+            cleaned, _ = prompts.sanitize(out["answer"], paragraphs)
+            refs = prompts.order_refs(cleaned, out["used"], paragraphs)
+            if refs:
+                text = cleaned
+    result = _save_answer(
+        db, user, version, run, data, text, bool(refs), refs, paragraphs
+    )
+    return dict(result, retrieval=method)
+
+
+def _save_answer(db, user, version, run, data, text, sufficient, refs, paragraphs):
     pairs = []
     for ref in refs:
         row = paragraphs.get(ref)

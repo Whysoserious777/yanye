@@ -88,23 +88,33 @@ def write(owner, version, run, rows, vectors):
     client().upsert(NAME, data, timeout=30)
 
 
-def search(expr, vector, query=None, limit=20):
+def search(expr, vector, query=None, limit=20, *, routes=None):
     scores = {}
     for field, value in [("dense", vector), ("sparse", query)]:
         if value is None:
             continue
-        hits = client().search(
-            NAME,
-            data=[value],
-            anns_field=field,
-            filter=expr,
-            limit=limit,
-            consistency_level="Strong",
-            timeout=15,
-        )[0]
-        for rank, hit in enumerate(hits, 1):
-            # 部分 SDK 版本按集合主键名返回，旧版使用统一的 id 字段。
-            key = hit.get("child_id") or hit["id"]
+        try:
+            hits = client().search(
+                NAME,
+                data=[value],
+                anns_field=field,
+                filter=expr,
+                limit=limit,
+                consistency_level="Strong",
+                timeout=15,
+            )[0]
+            keys = []
+            for hit in hits:
+                # 部分 SDK 版本按集合主键名返回，旧版使用统一的 id 字段。
+                key = hit.get("child_id") or hit["id"]
+                keys.append(key)
+        except Exception:  # 仅允许显式展示降级状态的调用方继续
+            if routes is None:
+                raise
+            continue
+        if routes is not None:
+            routes.append(field)
+        for rank, key in enumerate(keys, 1):
             scores[key] = scores.get(key, 0) + 1 / (60 + rank)
     return sorted(scores, key=scores.get, reverse=True)
 

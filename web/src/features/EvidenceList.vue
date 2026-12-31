@@ -1,9 +1,10 @@
 <script setup lang="ts">
-import { MapPin } from "lucide-vue-next"
-import type { Evidence } from "./reading"
+import TranslatedText from "./TranslatedText.vue";
+import { MapPin } from "lucide-vue-next";
+import type { Evidence } from "./reading";
 
-defineProps<{ evidence: Evidence[] }>()
-const emit = defineEmits<{ jump: [page: number, box: number[] | null] }>()
+defineProps<{ evidence: Evidence[] }>();
+const emit = defineEmits<{ jump: [page: number, box: number[] | null] }>();
 </script>
 <template>
   <ul class="evidence">
@@ -13,9 +14,7 @@ const emit = defineEmits<{ jump: [page: number, box: number[] | null] }>()
         class="card"
         :disabled="!item.page_no"
         :aria-label="
-          item.page_no
-            ? '回到原文第 ' + item.page_no + ' 页'
-            : '无法定位到原页'
+          item.page_no ? '回到原文第 ' + item.page_no + ' 页' : '无法定位到原页'
         "
         @click="emit('jump', item.page_no as number, item.bbox)"
       >
@@ -23,10 +22,12 @@ const emit = defineEmits<{ jump: [page: number, box: number[] | null] }>()
           <b>[{{ item.ref }}]</b><MapPin :size="14" />
           <span v-if="item.page_no">原文第 {{ item.page_no }} 页</span>
           <span v-else>原文缺少页码，无法定位</span>
-          <span v-if="item.paragraph_ordinal"> · 段落 {{ item.paragraph_ordinal }}</span>
+          <span v-if="item.paragraph_ordinal">
+            · 段落 {{ item.paragraph_ordinal }}</span
+          >
         </span>
         <span v-if="item.section" class="section">{{ item.section }}</span>
-        <span class="quote">“{{ item.quote }}”</span>
+        <span class="quote">“<TranslatedText :text="item.quote" />”</span>
       </button>
     </li>
   </ul>

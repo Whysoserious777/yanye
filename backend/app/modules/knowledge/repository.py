@@ -105,3 +105,57 @@ def allowed_runs(db, owner):
 
 def run_for(db, jid):
     return db.get(IndexRun, jid)
+
+
+def ready_run(db, owner, version):
+    return db.scalar(scope(owner).where(IndexRun.version_id == version))
+
+
+def context(db, owner, version, run, keys):
+    # 只接受当前批次的真实子块，先验权再补充同一父块的上下文。
+    seqs = {}
+    for key in keys:
+        batch, _, n = key.partition(":")
+        if batch == run and n.isascii() and n.isdecimal() and len(n) < 10:
+            seqs.setdefault(int(n), len(seqs))
+    if not seqs:
+        return []
+    allowed = (
+        scope(owner).where(IndexRun.version_id == version).with_only_columns(Job.id)
+    )
+    stmt = sa.select(Chunk.seq, Chunk.parent).where(
+        Chunk.run_id == run, Chunk.run_id.in_(allowed), Chunk.seq.in_(seqs)
+    )
+    hits = sorted(db.execute(stmt), key=lambda row: seqs[row.seq])[:5]
+    parents = list(dict.fromkeys(hit.parent for hit in hits))
+    if not parents:
+        return []
+    rows = db.execute(
+        fragments()
+        .where(
+            Chunk.run_id == run, Chunk.run_id.in_(allowed), Chunk.parent.in_(parents)
+        )
+        .order_by(Chunk.seq)
+    )
+    # 合并同一父块内连续的段落切片，避免短句被拆成大量引用编号。
+    groups = {parent: [] for parent in parents}
+    priority = {hit.seq: i for i, hit in enumerate(hits)}
+    context_rank = len(hits)
+    for chunk, paragraph in rows:
+        group = groups[chunk.parent]
+        rank = priority.get(chunk.seq, context_rank)
+        start = chunk.start_char
+        if (
+            group
+            and group[-1][0].ordinal == paragraph.ordinal
+            and group[-1][2] == start
+            and group[-1][3] == rank == context_rank
+        ):
+            start = group.pop()[1]
+        group.append((paragraph, start, chunk.end_char, rank))
+    # 与阅读模块的最大引用数一致，优先保留命中段落。
+    pieces = sorted(
+        (piece for group in groups.values() for piece in group),
+        key=lambda piece: piece[3],
+    )
+    return [piece[:3] for piece in pieces[:80]]

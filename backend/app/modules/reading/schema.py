@@ -29,7 +29,15 @@ class Resume(Version):
 class AskRequest(Version):
     model_config = ConfigDict(extra="forbid")
     profile_id: UUID
-    mode: Literal["selection", "fulltext"] = "selection"
+    mode: Literal["selection", "fulltext", "retrieval"] = "selection"
     question: str = Field(min_length=1, max_length=1000)
     language: Literal["zh", "en"] = "zh"
     selection: Selection | None = None
+    save_history: bool = False
+    conversation_id: UUID | None = None
+
+
+class ConversationUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    title: str | None = Field(default=None, min_length=1, max_length=80)
+    archived: bool | None = None

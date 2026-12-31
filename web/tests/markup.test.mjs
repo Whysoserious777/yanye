@@ -74,3 +74,11 @@ test("粗体与换行", () => {
   ])
   assert.deepEqual(parseMarkup("**未闭合"), [text("**未闭合")])
 })
+
+test("论文问答的上下标与转义标签", () => {
+  for (const a of ["S<sub>1</sub>", "S\\<sub>1\\</sub>", "S&lt;sub&gt;1&lt;/sub&gt;"]) {
+    assert.equal(parseMarkup(a)[1].tag, "sub")
+  }
+  assert.equal(parseMarkup("x<sup>2</sup>")[1].tag, "sup")
+  assert.deepEqual(parseMarkup("<img src=x>"), [text("<img src=x>")])
+})

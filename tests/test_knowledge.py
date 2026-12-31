@@ -20,7 +20,11 @@ def vectors(api, monkeypatch):
 
     monkeypatch.setattr(store, "write", write)
     monkeypatch.setattr(store, "verify", lambda *args: None)
-    monkeypatch.setattr(store, "search", lambda *args: list(written))
+
+    def search(*args, **kwargs):
+        return [[{"child_id": key} for key in written]]
+
+    monkeypatch.setattr(store, "client", lambda: SimpleNamespace(search=search))
     return written
 
 
@@ -266,6 +270,10 @@ def test_auto_index_ready_only(api, paper, vectors):
     from app.modules.knowledge import service, worker
 
     auth, create, sent = paper
+    # 同一隔离库内的其他测试可能留下可索引论文，先让模拟执行器处理完它们。
+    with Sessions() as db:
+        while service.enqueue_ready(db):
+            worker.execute(*worker.claim())
     path = create("auto")
     create("unparsed")
     with Sessions() as db:
@@ -280,3 +288,128 @@ def test_auto_index_ready_only(api, paper, vectors):
     worker.execute(*worker.claim())
     assert search(api, auth)["indexed"] == 1
     assert len(sent) == 1
+
+
+def test_retrieval_ask(api, paper, vectors, monkeypatch):
+    import json
+
+    from test_reading import setup_model
+
+    from app.modules.knowledge import embedding, store, worker
+
+    auth, create, _ = paper
+    path = create("rag")
+    url = path.replace("/parse", "/ask")
+    reply = {"answer": "结论[1][999]", "used": [1, 999], "sufficient": True}
+    key, pid, calls = setup_model(api, auth, monkeypatch, lambda _: json.dumps(reply))
+    data = {
+        "mode": "retrieval",
+        "profile_id": pid,
+        "revision": 1,
+        "question": "实验结果？",
+    }
+
+    def ask():
+        return api.post(url, headers=key, json=data)
+
+    before = len(calls)
+    assert ask().json()["code"] == "PARSE_REQUIRED"
+    success(start(api, auth, path, approve=True))
+    parse()
+    assert ask().json()["code"] == "INDEX_PENDING"
+    assert len(calls) == before
+    job = success(start(api, auth, path.replace("/parse", "/index")))
+    worker.execute(*worker.claim())
+    other = create("different").replace("/parse", "/index")
+    other_job = success(start(api, auth, other, approve=True))
+    parse()
+    worker.execute(*worker.claim())
+    broken = set()
+    hits = [other_job["id"] + ":0", job["id"] + ":1"]
+
+    def search(name, **kwargs):
+        assert path.split("/")[1] in kwargs["filter"]
+        assert other.split("/")[1] not in kwargs["filter"]
+        if kwargs["anns_field"] in broken:
+            raise OSError
+        return [[{"child_id": item} for item in hits]]
+
+    monkeypatch.setattr(store, "client", lambda: SimpleNamespace(search=search))
+    result = success(ask())
+    assert result["retrieval"] == "hybrid"
+    assert len(calls) == before + 1
+    pieces = json.loads(calls[-1].split("\n")[-1])["evidence"]
+    assert "双栏正文" in [piece["text"] for piece in pieces]
+    assert pieces[0]["text"] == "双栏正文"
+    assert len(pieces) == len({piece["text"] for piece in pieces})
+    assert result["answer"] == "结论[1]〔待补证据〕"
+    assert result["evidence"][0]["quote"] == pieces[0]["text"]
+    broken.add("sparse")
+    reply.update(answer="猜测[999]", used=[999])
+    result = success(ask())
+    assert result["retrieval"] == "dense"
+    assert not result["sufficient"] and not result["evidence"]
+    broken.clear()
+
+    def offline(_):
+        raise OSError
+
+    monkeypatch.setattr(embedding, "embed", offline)
+    reply.update(answer="无依据[1]", sufficient=False)
+    result = success(ask())
+    assert result["retrieval"] == "sparse" and not result["sufficient"]
+    hits.pop()
+    before = len(calls)
+    assert not success(ask())["sufficient"]
+    broken.add("sparse")
+    assert ask().status_code == 503
+    assert len(calls) == before
+
+
+def test_retrieval_offsets_and_context(api, paper, vectors, monkeypatch):
+    import json
+
+    from test_reading import setup_model
+
+    from app.infrastructure.database.session import Sessions
+    from app.modules.knowledge import store, worker
+    from app.modules.parsing.model import Paragraph, Run
+
+    auth, create, _ = paper
+    path = create("offsets")
+    job = success(start(api, auth, path.replace("/parse", "/index"), approve=True))
+    parse()
+    with Sessions.begin() as db:
+        row = (
+            db.query(Paragraph)
+            .join(Run, Run.id == Paragraph.parse_id)
+            .filter(Run.version_id == path.split("/")[1], Paragraph.page_no == 2)
+            .one()
+        )
+        row.section_path = "结果"
+        row.text = "前" * 480 + "中" * 480 + "后" * 960 + "远" * 480
+    worker.execute(*worker.claim())
+
+    def search(*args, **kwargs):
+        return [[{"id": job["id"] + ":2"}]]
+
+    monkeypatch.setattr(store, "client", lambda: SimpleNamespace(search=search))
+    key, pid, calls = setup_model(api, auth, monkeypatch, '{"answer":"结果[1]"}')
+    result = success(
+        api.post(
+            path.replace("/parse", "/ask"),
+            headers=key,
+            json={
+                "mode": "retrieval",
+                "question": "结果",
+                "revision": 1,
+                "profile_id": pid,
+            },
+        )
+    )
+    rows = json.loads(calls[-1].split("\n")[-1])["evidence"]
+    assert rows[0]["text"] == "中" * 480
+    assert "前" in calls[-1] and "后" in calls[-1] and "远" not in calls[-1]
+    evidence = result["evidence"][0]
+    assert evidence["page_no"] == 2 and evidence["quote"] == "中" * 480
+    assert (evidence["start_char"], evidence["end_char"]) == (480, 960)

@@ -224,6 +224,7 @@ onBeforeUnmount(() => {
           v-if="!db.demo"
           ref="qa"
           :key="version + 'qa'"
+            :paper-title="paper.title"
           :version="version"
           :selection="selection"
           @jump="jump"

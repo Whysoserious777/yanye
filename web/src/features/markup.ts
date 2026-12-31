@@ -170,6 +170,9 @@ function parseRange(source: string, from: number, to: number): Part[] {
 }
 
 export function parseMarkup(input: string): Part[] {
-  const source = input.replace(/<br\s*\/?>/gi, "\n")
+  const source = input
+    .replace(/\\?<(\/?(?:sub|sup))\\?>/gi, "<$1>")
+    .replace(/&lt;(\/?(?:sub|sup))&gt;/gi, "<$1>")
+    .replace(/<br\s*\/?>/gi, "\n")
   return parseRange(source, 0, source.length)
 }
