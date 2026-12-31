@@ -14,6 +14,7 @@ const scenarios = {
   unknown: "结果未知",
 }
 const states = {
+  partial_success: "部分成功",
   queued: "排队中",
   pending: "未开始",
   running: "执行中",
@@ -23,6 +24,7 @@ const states = {
   succeeded: "已完成",
 }
 type Job = {
+  project_id?: string
   id: string
   version_id?: string
   kind: string
@@ -235,7 +237,9 @@ async function perform(job?: Job, action = "") {
           <span
             ><strong
               ><i v-if="job.unread" aria-label="未读" />{{
-                job.kind === "translate"
+                job.kind === "compare" ? "文献对比 · " + job.scenario
+                : job.kind === "refine" ? "创新探索 · " + job.scenario
+                : job.kind === "translate"
                   ? "全文翻译 · " + job.scenario
                   : job.kind === "index"
                     ? "准备全文检索 · " + job.scenario
@@ -257,8 +261,9 @@ async function perform(job?: Job, action = "") {
           />{{ job.completed }} / {{ job.total }}
         </div>
         <div class="controls actions">
+          <button v-if="job.project_id" @click="$router.push('/projects/'+job.project_id+'/compare?job='+job.id)">查看结果</button>
           <button
-            v-if="job.state === 'waiting'"
+            v-if="job.state === 'waiting' && job.kind !== 'refine'"
             :disabled="busy"
             @click="perform(job, 'continue')"
           >
@@ -272,7 +277,7 @@ async function perform(job?: Job, action = "") {
             重试
           </button>
           <button
-            v-if="['queued', 'running', 'waiting'].includes(job.state)"
+            v-if="['queued', 'running', 'waiting'].includes(job.state) && !(job.kind === 'refine' && job.state === 'waiting')"
             :disabled="busy"
             @click="perform(job, 'cancel')"
           >
@@ -310,6 +315,8 @@ async function perform(job?: Job, action = "") {
         <ol>
           <li v-for="step in detail.steps" :key="step.index">
             {{
+              job.kind === "compare" ? (step.index === job.total-1 ? "综合结论" : "论文 "+(step.index+1)) :
+              job.kind === "refine" ? ["相似研究","AI 创新性评估","优化研究方案"][step.index] :
               (job.kind === "index"
                 ? ["解析原文", "整理原文片段", "检查检索结果"]
                 : job.kind === "parse"

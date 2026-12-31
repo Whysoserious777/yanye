@@ -109,7 +109,7 @@ def remove_paper(db, paper):
             .where(
                 Waiter.parse_id.in_(runs),
                 Job.owner_id == paper.owner_id,
-                Job.kind.in_(("parse", "index")),
+                Job.kind.in_(("parse", "index", "research_parse")),
             )
             .with_for_update()
         ).all()

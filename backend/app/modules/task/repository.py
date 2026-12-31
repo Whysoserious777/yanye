@@ -29,7 +29,7 @@ def insert(db, job):
 
 
 def listing(db, owner, page, format_job):
-    scope = (Job.owner_id == owner) & (Job.kind != "excerpt")
+    scope = (Job.owner_id == owner) & Job.kind.notin_(["excerpt", "research_parse"])
     result = page.fetch(
         db,
         sa.select(Job)

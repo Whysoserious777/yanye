@@ -36,6 +36,7 @@ import { useLibrary, api, mb, errorText, type Paper } from "../app/data"
 import { lockAll, publicLink, host, type Saved } from "../app/models"
 import Discover from "./Discover.vue"
 import TaskCenter from "./TaskCenter.vue"
+import Research from "./Research.vue"
 import ModelSettings from "./ModelSettings.vue"
 import { initDemo } from "../app/demo"
 import Reader from "./Reader.vue"
@@ -423,7 +424,8 @@ const tone = (id: string) =>
         {{ db.loading ? "加载中…" : "账户加载失败" }}
         <button v-if="!db.loading" @click="db.reload()">重新加载</button>
       </main>
-      <main v-if="!section">
+      <Research v-if="project && db.user && /\/(compare|ideas)$/.test(route.path)" :key="project.id" :project="project" :user="db.user.id" :papers="db.papers.filter(p=>p.project_ids.includes(active))" @open="reader=$event" />
+      <main v-else-if="!section">
         <section class="heading">
           <h1>
             {{ heading
@@ -439,6 +441,7 @@ const tone = (id: string) =>
             >
           </h1>
           <div class="flex gap-2 flex-wrap">
+            <button v-if="project && !db.demo" class="outline-btn" @click="router.push('/projects/'+project.id+'/compare')">文献对比与创新</button>
             <button v-if="project" class="outline-btn" @click="edit('add')">
               <Link2 />关联论文
             </button>

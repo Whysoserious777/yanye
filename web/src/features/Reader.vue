@@ -6,7 +6,7 @@ import {
   ChevronRight,
   Minus,
   Plus,
-  X,
+  ArrowLeft,
   Download,
 } from "lucide-vue-next"
 import { api, useLibrary, errorText, type Paper } from "../app/data"
@@ -201,8 +201,8 @@ onBeforeUnmount(() => {
 <template>
   <section class="reader" role="dialog" aria-label="原文阅读">
     <header>
-      <button class="icon" aria-label="关闭阅读" @click="$emit('close')">
-        <X />
+      <button class="reader-back" aria-label="返回，关闭阅读" @click="$emit('close')">
+        <ArrowLeft :size="20" />返回
       </button>
       <strong class="truncate flex-1">{{ paper.title }}</strong>
       <template v-if="pdf">
@@ -328,6 +328,23 @@ onBeforeUnmount(() => {
   </section>
 </template>
 <style scoped>
+.reader-back {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  gap: 6px;
+  min-height: 44px;
+  padding: 0 14px;
+  border-radius: 9px;
+  background: var(--pine);
+  color: white;
+  font-size: 15px;
+  font-weight: 600;
+}
+.reader-back:hover {
+  background: #0c5149;
+}
 .viewer {
   position: relative;
   scrollbar-gutter: stable;

@@ -25,6 +25,8 @@ const router = createRouter({
     { path: "/tasks", component: Library },
     { path: "/library", component: Library },
     { path: "/projects/:id", component: Library },
+    { path: "/projects/:id/compare", component: Library },
+    { path: "/projects/:id/ideas", component: Library },
     { path: "/:pathMatch(.*)*", redirect: "/" },
   ],
 })

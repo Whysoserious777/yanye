@@ -170,7 +170,7 @@ def invoke(db, profile, operation, key, prompt, maximum, count=0):
             messages=[{"role": "user", "content": prompt}],
             max_tokens=maximum,
             **({"translation":True} if operation=="translate" else {}),
-            **({"timeout": 180} if operation in ("summary", "ask") else {}),
+            **({"timeout": 180} if operation in ("summary", "ask", "compare", "ideas", "critique", "refine") else {}),
         )
         tokens = response.total_tokens
         if response.finish_reason == "length":
@@ -340,6 +340,8 @@ def execute(
 
 def validate_result(kind, output, count):
     try:
+        if kind in ("compare", "ideas", "critique", "refine") and isinstance(output, dict):
+            return output
         if kind == "expand":
             return Query.model_validate(output).model_dump(
                 include={"query", "year_range", "language"}

@@ -15,9 +15,12 @@ UNKNOWN = {"OUTCOME_UNKNOWN", "INTERRUPTED"}
 def view(job):
     tr = job.translation if job.kind in ("translate", "excerpt") else None
     total = tr.last - tr.first + 1 if tr else 3
+    if job.kind == "compare":
+        total = len(job.research["papers"]) + 1
     return {
         "id": job.id,
         "kind": job.kind,
+        "project_id": job.project_id,
         "scenario": job.scenario,
         "state": job.state,
         "created_at": job.created_at.replace(tzinfo=UTC)
@@ -81,6 +84,9 @@ def decide(db, user, job_id, action, data):
     def conflict():
         fail(409, "JOB_CHANGED", "任务状态已变化，请刷新后操作")
 
+    if job.kind in ("compare", "refine") and action in ("retry", "continue"):
+        fail(409, "RESEARCH_APPROVAL", "请在课题页重新预览并授权")
+
     if job.kind in ("translate", "excerpt") and action in ("retry", "continue"):
         fail(409, "TRANSLATE_APPROVAL", "请从译文页重新授权")
     if job.kind == "parse" and action in ("retry", "continue"):
@@ -114,7 +120,16 @@ def decide(db, user, job_id, action, data):
         conflict()
     if job.kind == "index" and action == "cancel" and job.completed:
         schedule_removal(db, job.id, job.state == "running")
-    if step:
+    if job.kind == "compare" and action == "cancel":
+        for child_id in job.research.get("waiters", {}).values():
+            child = owned(db, user, Job, child_id)
+            if child.state in ("queued", "running"):
+                repo.change(db, child, state="cancelled", cancel_reason="user")
+    if step and job.kind in ("compare", "refine"):
+        for item in repo.steps(db, job):
+            if item.state in ("pending", "running"):
+                item.state = step
+    elif step:
         repo.mark_step(db, job, step)
     db.commit()
     repo.refresh(db, job)

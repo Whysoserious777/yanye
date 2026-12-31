@@ -7,6 +7,7 @@ from app.modules.knowledge import worker as knowledge
 from app.modules.knowledge.service import enqueue_ready
 from app.modules.parsing.worker import tick
 from app.modules.reading.repository import recover as recover_reading
+from app.modules.research.repository import recover as recover_research
 from app.modules.storage.service import cleanup
 from app.modules.translation.repository import recover
 
@@ -27,6 +28,7 @@ def main():
                 with Sessions.begin() as db:
                     recover(db)
                     recover_reading(db)
+                    recover_research(db)
             tick()
             if pending is None or pending.done():
                 if pending:

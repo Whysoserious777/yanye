@@ -15,6 +15,8 @@ class Job(Owned, Base):
     )
     translation = relationship(Translation, uselist=False, viewonly=True)
     kind = col(sa.String(24), nullable=False)
+    research = col(sa.JSON)
+    project_id = col(uid())
     scenario = col(sa.String(24), nullable=False)
     idempotency_key = col(sa.String(100), nullable=False)
     payload_digest = col(sa.String(64), nullable=False)
