@@ -1,4 +1,5 @@
-﻿param(
+﻿# 本地开发 · 在 Windows 上启动研页工作台
+param(
     [switch]$Migrate,
     [int]$ApiPort = 8000,
     [int]$AgentPort = 8100,
