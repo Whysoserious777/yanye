@@ -8,7 +8,7 @@
 
 <img alt="Python 3.12" src="https://img.shields.io/badge/Python-3.12-34658c?style=flat-square"> <img alt="FastAPI" src="https://img.shields.io/badge/FastAPI-009688?style=flat-square"> <img alt="Vue 3" src="https://img.shields.io/badge/Vue-3-318568?style=flat-square"> <img alt="TypeScript" src="https://img.shields.io/badge/TypeScript-3178c6?style=flat-square"> <img alt="LangGraph" src="https://img.shields.io/badge/LangGraph-173d45?style=flat-square"> <img alt="中文与英文" src="https://img.shields.io/badge/Writing-ZH%20%2F%20EN-b67526?style=flat-square">
 
-[看界面](#gallery)　·　[跟着案例走一遍](#example)　·　[正文如何生成](#writing)　·　[功能全览](#features)　·　[本地启动](#start)　·　[技术设计](#architecture)
+[看界面](#gallery)　·　[跟着案例走一遍](#example)　·　[正文如何生成](#writing)　·　[功能全览](#features)　·　[本地启动](#start)　·　[技术设计](#architecture)　·　[模型如何取数](#knowledge-flow)
 
 </div>
 
@@ -277,6 +277,93 @@ flowchart LR
     Graph --> LLM["用户选择的模型"]
 ```
 
+### LangGraph 怎样决定这一轮要读什么？
+
+同一份文稿里，问“这些论文还留下哪些研究空白？”和“把第三章移到第二章之前”，需要的资料不同。研页先决定任务，再按任务组装上下文。**路由由程序判断，模型负责提出需要查证的问题，后端决定可以读取哪些原文。**
+
+```mermaid
+flowchart TD
+    M["当前消息、所选模式、上轮路由"] --> R{"classify"}
+    R -->|日常对话| C["casual · 不加载文稿资料"]
+    R -->|选题| D["direction · 选文、对比、方向"]
+    R -->|章节组织| O["outline · 加入研究材料和大纲"]
+    R -->|段落讨论| B["body · 再定位当前章节"]
+    R -->|意图不明| Q["clarify · 请作者明确任务"]
+    D --> V{"有可核查的原文吗？"}
+    V -->|有| A{"评估证据缺口"}
+    A -->|有新问题| S["限定来源检索，去重并追加片段"]
+    S -->|仍可补查| A
+    S -->|达到上限或无新增| P["组装本轮模型输入"]
+    V -->|无| P
+    A -->|无需补查| P
+    O --> P
+    B --> P
+    C --> P
+    P --> L["模型回答与可编辑建议"]
+```
+
+- **显式选择优先。** 自动模式下，`classify` 用中英文规则识别意图。“把第三章移到第二章之前”先命中结构调整规则，避免仅因出现章号就进入正文讨论。“再细化一下”这类追问可沿用上一轮路由。没有足够线索时进入澄清分支。
+- **每条分支声明数据需求。** LangGraph 的条件边把消息送进对应子图。子图先由 `scope` 指定字段，再由 `instructions` 补上回答要求。后端据此读取选文、材料或章节。正文讨论提供建议，作者决定是否采用。
+- **补查有停止条件。** 研究方向讨论中，首轮证据不够时，模型可以提出一批问题。后端在 `assess → retrieve` 之间循环。计入首轮，最多检索 **3 轮**，累计最多 **12 个原文片段**。查询重复、没有新增证据或规划失败时提前结束。这两个上限只适用于这里的讨论补查。
+
+[查看路由与核查子图](backend/app/modules/manuscript/discussion.py) · [查看讨论证据的选取](backend/app/modules/manuscript/chat_sources.py)
+
+<a id="knowledge-flow"></a>
+
+### 模型如何请求知识？跟踪一次“总训练时间”的查询
+
+假设文献地图里的 `T1` 对应客户端选择。作者问“这些方法减少了通信轮数，实际训练时间也缩短了吗？”模型可以向后端提出这样的结构化请求。以下为示意。
+
+```json
+{
+  "kind": "metric",
+  "topic": "T1",
+  "query": "wall-clock training time including straggler waiting time"
+}
+```
+
+| 字段 | 后端如何处理 |
+| --- | --- |
+| `kind` | 区分定义、方法、指标、反例与一般问题。例如指标检索会关注表格、数值和实验措辞，反例检索会关注限制与相反发现。 |
+| `topic` 或 `paper` | 用主题编号展开一组候选论文，或用论文编号聚焦单篇。两者互斥，也可以都省略，搜索范围仍受当前选文约束。 |
+| `query` | 校验检索词，合并重复请求。模型提供自然语言，数据库查询和权限过滤由后端执行。 |
+
+```mermaid
+sequenceDiagram
+    participant L as 写作模型
+    participant A as 研页后端
+    participant E as Ollama
+    participant V as Milvus
+    participant D as 关系数据库
+    L->>A: 需要 T1 的总耗时指标
+    A->>D: 核对选文、版本和有效索引批次
+    A->>E: 将检索词编码为稠密向量
+    E-->>A: 查询向量
+    A->>V: 按范围执行向量和 BM25 检索
+    V-->>A: 返回各路命中的子块编号
+    A->>A: RRF 融合排名
+    A->>D: 按子块位置回查段落与相邻上下文
+    D-->>A: 原文、章节路径与可用页码
+    A->>A: 正文写作时还原父块、去重并匹配个人材料
+    A-->>L: 交付本次写作所需的证据和来源标识
+```
+
+这里展示的是索引就绪时的正文取证路径。假如命中位置只写着“减少了通信轮数”，回查上下文后仍缺少计时数据，作者就能把“通信轮数下降”和“总耗时缩短”分成两个待核对的判断。
+
+[知识请求格式](backend/app/modules/manuscript/knowledge_channel.py) · [文献地图](backend/app/modules/manuscript/literature.py) · [个人材料选择](backend/app/modules/manuscript/personal.py)
+
+### 一篇 PDF 入库后，数据分别存在哪里？
+
+| 存储位置 | 保存的内容 | 写作时的用途 |
+| --- | --- | --- |
+| [私有文件目录](backend/app/infrastructure/storage.py) | PDF 原件，通过账号与存储标识定位 | 阅读器打开原件，作者可以回到对应页面核对 |
+| [关系库 · 解析结果](backend/app/modules/parsing/model.py) | `parse_run` 记录解析批次，`paragraph` 保存段落顺序、章节路径、页码与原文 | 按位置回读文字，保留引用的上下文 |
+| [关系库 · 索引映射](backend/app/modules/knowledge/model.py) | `index_run` 关联论文版本、模型摘要与切分策略，`index_chunk` 记录父块编号、段落序号、字符起止位置 | 把搜索结果还原成对应版本的原文 |
+| [Milvus](backend/app/modules/knowledge/store.py) | 子块编号、文本、稠密向量、BM25 稀疏向量及范围过滤字段 | 从允许访问的论文中快速找到相关位置 |
+| [关系库 · 写作成果](backend/app/modules/manuscript/model.py) | `material`、`manuscript`、`writing_discussion`、`manuscript_revision` | 关联研究材料、文稿、讨论历史和修订版本 |
+
+**父块怎样找回论文标题？** 关系库使用 PostgreSQL，也支持 SQLite 本地运行。Milvus 返回的子块编号由索引批次和序号组成。后端通过这两个值找到切分记录，再按同一批次、同一父块编号收集段落区间，合并重叠文字。题名从对应论文元数据补入，页码和章节路径来自解析段落。这样，同一篇论文的标题无需在每个父块里重复保存。
+
 ### 为什么先检索小片段，再读更大的上下文？
 
 一句“提高了 15%”很容易被搜到，但它前面可能写着“仅在模拟环境下”，后面还跟着基线定义。研页把**找到相关位置**和**读懂实验条件**分成两步。
@@ -286,6 +373,23 @@ flowchart LR
 3. **写作时回到父块。** 合并重叠内容，保留题名、章节、页码及命中位置。无索引时，部分写作路径可用本地关键词检索，范围和上下文能力有所不同。
 4. **先看文献地图，再按需补查。** 选文后按主题查看论文编号、年份和关键词。可在讨论中直接问“地图 T1 有哪些研究空白？”写作依据中可查看补查目的、检索短语和新增片段。
 5. **分章节决定需要什么。** 绪论与研究现状强调覆盖面，方法与实验关注具体条件、指标和个人记录。已完成章节的摘要和节选帮助后续写作衔接；发现年份、实验条件和定义差异时，保留分歧供作者核对。
+
+### 正文生成怎样控制补查、续写和恢复？
+
+[章节生成图](backend/app/modules/manuscript/chapter_flow.py) 和写作助手的对话图各自维护状态。对话图回答用户当下的问题，章节图围绕已经确认的大纲工作。
+
+| 节点 | 实际决策 |
+| --- | --- |
+| `prepare` | 读取章节目标、前文记忆与已有进度。没有选文或正在恢复写作时，直接进入 `compose`。 |
+| `retrieve → assess` | 先集中检索，再判断现有证据能否支撑章节要点，检查是否存在需要比对的条件或结论。 |
+| `supplement` | 只在评估产生新请求时进入这个节点。集中补查后进入写作，避免在每句话后反复调用检索。 |
+| `compose` | 为各写作单元分配证据、匹配个人材料，带入已写内容。可选的[逐段审查](backend/app/modules/manuscript/unit_review.py)会尝试局部修改，保存进度供后续恢复。 |
+
+**检索排名为什么能合并？** 稠密检索使用余弦相似度，稀疏检索使用 BM25，两种分值的尺度不同。后端按名次计算 RRF，每路贡献 `1 / (60 + 名次)`。例如同时排在两路第 3 名的片段，得分为 `2 / 63`，高于只在一路排第 1 的 `1 / 61`。这个分数衡量检索相关性，结论是否成立还要读原文。
+
+**换了论文版本怎么办？** Milvus 查询同时限定账号、向量模型摘要、论文版本和索引批次。[还原父块](backend/app/modules/manuscript/parent_sources.py)时还会核对当前选文与版本。如果两次读取之间版本发生变化，系统会返回 `INDEX_CHANGED`，提示重新检索，避免把旧版片段标到新版论文上。
+
+**长任务中断怎么办？** [任务记录](backend/app/modules/task/model.py)用租约标识任务在什么时间内仍由执行方负责。[写作恢复逻辑](backend/app/modules/manuscript/repository.py)会区分排队超时和执行中断，把过期任务标为失败。重试时可复用已保存的进度，尚未保存的单元可能需要重新生成。
 
 ### 从代码开始读
 
