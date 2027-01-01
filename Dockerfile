@@ -1,3 +1,4 @@
+# 镜像构建 · 准备研页服务的运行环境
 FROM ghcr.io/astral-sh/uv:0.11.23 AS uv
 FROM python:3.12-slim-bookworm AS python-base
 COPY --from=uv /uv /usr/local/bin/uv
