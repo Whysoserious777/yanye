@@ -1,3 +1,4 @@
+# 构建范围 · 仅向 Docker 提供需要的项目文件
 **
 !backend/app/**
 !backend/migrations/**
