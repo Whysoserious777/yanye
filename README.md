@@ -420,4 +420,4 @@ sequenceDiagram
 
 </div>
 
-本项目由能工智人（我）、白龙（GPT 6.3 Astra）、极其猫（Gemini 4 Neon）、嘎啦嘛（GLM 5.4）、大肥鱼（deepseek-V4-1214）共同完成。
+本项目由能工智人（我）、白龙（GPT 6.3 Astra）、极其猫（Gemini 4 Neon）、嘎啦嘛（GLM 5.4）、大肥鱼（deepseek-V4-1214）共同完成。目前仍在施工中，敬请期待！
