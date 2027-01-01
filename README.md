@@ -292,4 +292,4 @@ npm run build
 
 </div>
 
-本项目由能工智人（我）、白龙（GPT 6.3 Astra）、极其猫（Gemini 4 Neon）、嘎啦嘛（GLM 5.4）、大肥鱼（deepseek-V4-1214）共同制作。如有bug请找除了能工智人以外的成员！谢谢~
+本项目由能工智人（我）、白龙（GPT 6.3 Astra）、极其猫（Gemini 4 Neon）、嘎啦嘛（GLM 5.4）、大肥鱼（deepseek-V4-1214）共同完成。
