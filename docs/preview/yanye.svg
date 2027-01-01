@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 398" width="1280" height="398" role="img" aria-labelledby="title desc">
+<title id="title">研页 · YANYE</title>
+<desc id="desc">从文献中的一处高亮，到论文中有出处的一段话。右侧示意三份原文的证据如何汇入带编号的文稿。</desc>
+<defs>
+ <linearGradient id="bg" x2="1" y2=".35"><stop stop-color="#092132"/><stop offset="1" stop-color="#0d4848"/></linearGradient>
+ <pattern id="dot" width="24" height="24" patternUnits="userSpaceOnUse"><circle cx="2" cy="2" r="1.2" fill="#87e6bd" opacity=".24"/></pattern>
+ <g id="paper"><rect width="140" height="86" rx="9" fill="#153f49" stroke="#74b9ad"/><path d="M16 17h53M16 31h105M16 43h91M16 55h105M16 67h63" fill="none" stroke="#aed3cb" stroke-width="4" stroke-linecap="round"/></g>
+</defs>
+<rect width="1280" height="398" rx="22" fill="url(#bg)"/>
+<path fill="url(#dot)" d="M642 0h612v398H642z"/>
+<g font-family="Arial, Microsoft YaHei, PingFang SC, sans-serif">
+<g transform="translate(70 64)"><path fill="#68ebbd" d="M0 10l29 12v38L0 48zm64 0L35 22v38l29-12z"/><path fill="#e0fff1" d="M12 0l20 8 20-8v7L32 15 12 7z"/></g>
+<text x="160" y="115" font-weight="700" font-size="56" fill="#f2fffc">研页</text>
+<text x="301" y="111" font-size="27" font-weight="600" letter-spacing="7" fill="#89ecc9">YANYE</text>
+<text x="68" y="204" font-size="42" font-weight="700" fill="#f8fffd">从读懂一篇论文，</text>
+<text x="68" y="264" font-size="42" font-weight="700" fill="#f8fffd">到写出有出处的每一段。</text>
+<path stroke="#63dfba" stroke-width="3" d="M71 327h46"/>
+<text x="137" y="333" font-size="17" letter-spacing="3" fill="#a5d8d4">AI RESEARCH WORKSPACE</text>
+<g stroke="#8eeaca" fill="none" stroke-width="2.4" stroke-dasharray="5 5"><path d="M822 85C914 85 867 161 970 161M822 199H970M822 313C914 313 867 237 970 237"/></g>
+<g transform="translate(682 42)"><use href="#paper"/><rect x="12" y="25" width="81" height="12" rx="3" fill="#ffce72"/><text x="100" y="20" fill="#e4fff8" font-size="13">01</text></g>
+<g transform="translate(682 156)"><use href="#paper"/><rect x="12" y="37" width="66" height="12" rx="3" fill="#6bf0c1"/><text x="100" y="20" fill="#e4fff8" font-size="13">02</text></g>
+<g transform="translate(682 270)"><use href="#paper"/><rect x="12" y="49" width="104" height="12" rx="3" fill="#91c8ff"/><text x="100" y="20" fill="#e4fff8" font-size="13">03</text></g>
+<rect x="975" y="56" width="228" height="296" rx="13" fill="#49ab98" opacity=".48" transform="rotate(6 1089 204)"/>
+<rect x="961" y="48" width="228" height="296" rx="13" fill="#edf9f4"/>
+<path stroke="#12444a" stroke-width="10" d="M986 82h116M986 101h79"/>
+<g transform="translate(0 161)"><circle cx="961" cy="0" r="6" fill="#f6be58"/><path stroke="#f6be58" stroke-width="12" d="M986 0h126"/><path stroke="#50827e" stroke-width="3" d="M986 0h126"/><text x="1124" y="5" font-size="16" font-weight="bold" fill="#154b51">[1]</text></g>
+<g transform="translate(0 199)"><circle cx="961" cy="0" r="6" fill="#59d7ab"/><path stroke="#59d7ab" stroke-width="12" d="M986 0h126"/><path stroke="#50827e" stroke-width="3" d="M986 0h126"/><text x="1124" y="5" font-size="16" font-weight="bold" fill="#154b51">[2]</text></g>
+<g transform="translate(0 237)"><circle cx="961" cy="0" r="6" fill="#80b8ed"/><path stroke="#80b8ed" stroke-width="12" d="M986 0h126"/><path stroke="#50827e" stroke-width="3" d="M986 0h126"/><text x="1124" y="5" font-size="16" font-weight="bold" fill="#154b51">[3]</text></g>
+<path stroke="#96b8b2" stroke-width="4" d="M986 133h170M986 180h152M986 218h166M986 256h142M986 274h99"/>
+<text x="986" y="319" fill="#146658" font-size="13" letter-spacing="2.5" font-weight="600">REFERENCES</text>
+</g></svg>
