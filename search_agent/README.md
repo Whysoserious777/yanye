@@ -1,5 +1,7 @@
 # 研页独立检索 Agent
 
+[服务入口](agent/app.py) 接收请求，[检索逻辑](agent/search.py) 负责查询文献来源。
+
 主应用把检索条件提交给独立 Agent。Agent 启动时发现并复用一个只读 MCP 子进程，并行查询 OpenAlex 与 arXiv。无需数据库、用户模型凭据或论文库访问参数。
 
 ## 启动
