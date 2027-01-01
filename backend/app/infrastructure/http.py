@@ -81,15 +81,13 @@ class PublicConnection(http.client.HTTPSConnection):
         raise last
 
 
-def request(url, limit, *, data=None, key=None, timeout=15):
-    end = time.monotonic() + max(45,timeout)
+def request(url, limit, *, data=None, key=None, timeout=15, on_chunk=None):
+    end = time.monotonic() + max(45, timeout)
     headers = {"User-Agent": "ThesisAssistant/0.2", "Accept-Encoding": "identity"}
     if key is not None:
         headers["Authorization"] = f"Bearer {key}"
     if data is not None:
-        headers.update(
-            {"Content-Type": "application/json"}
-        )
+        headers.update({"Content-Type": "application/json"})
     try:
         for _ in range(4):
             p = validate_url(url)
@@ -101,11 +99,19 @@ def request(url, limit, *, data=None, key=None, timeout=15):
                 conn.request("POST" if data is not None else "GET", path, data, headers)
                 with conn.getresponse() as response:
                     status = response.status
-                    if data is None and key is None and status in (301, 302, 303, 307, 308):
+                    if (
+                        data is None
+                        and key is None
+                        and status in (301, 302, 303, 307, 308)
+                    ):
                         url = urljoin(url, response.getheader("Location", ""))
                         continue
                     if status != 200:
-                        if key is not None and data is None and status in (404, 405, 501):
+                        if (
+                            key is not None
+                            and data is None
+                            and status in (404, 405, 501)
+                        ):
                             raise ExternalError("NO_CATALOG", "未找到模型列表接口")
                         if status in (401, 403):
                             raise ExternalError(
@@ -113,7 +119,8 @@ def request(url, limit, *, data=None, key=None, timeout=15):
                             )
                         if data is not None and status in (400, 422):
                             raise ExternalError(
-                                "MODEL_PARAMETERS", "模型拒绝请求，请核对模型名称、兼容协议和思考模式参数"
+                                "MODEL_PARAMETERS",
+                                "模型拒绝请求，请核对模型名称、兼容协议和思考模式参数",
                             )
                         if status in (400, 404, 422):
                             raise ExternalError(
@@ -131,6 +138,13 @@ def request(url, limit, *, data=None, key=None, timeout=15):
                         if len(result) + len(chunk) > limit:
                             raise ExternalError("FILE_TOO_LARGE", "响应超过大小上限")
                         result.extend(chunk)
+                        if on_chunk:
+                            try:
+                                on_chunk(chunk)
+                            except ValueError as exc:
+                                raise ExternalError(
+                                    "INCOMPATIBLE", "模型流式响应格式或内容校验失败"
+                                ) from exc
                     return bytes(result)
             finally:
                 conn.close()

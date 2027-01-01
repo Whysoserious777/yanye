@@ -48,22 +48,30 @@ def run(api):
         page.wait_for_url("**/projects/*")
         page.get_by_text("上传 PDF", exact=True).click()
         sample = browser.new_page()
-        sample.set_content("<title>浏览器验收</title><h1>PDF reading test</h1><p>Version 1</p>")
+        sample.set_content(
+            "<title>浏览器验收</title><h1>PDF reading test</h1><p>Version 1</p>"
+        )
         page.locator("input[type=file]").set_input_files(
-            {"name": "浏览器验收.pdf", "mimeType": "application/pdf", "buffer": sample.pdf()}
+            {
+                "name": "浏览器验收.pdf",
+                "mimeType": "application/pdf",
+                "buffer": sample.pdf(),
+            }
         )
         page.get_by_text("确认保存").click()
         page.locator(".papername").first.click()
         page.wait_for_selector(".reader canvas[style]")
         page.get_by_label("放大", exact=True).click()
         page.get_by_role("button", name="返回，关闭阅读", exact=True).click()
-        page.get_by_text("文献对比与创新",exact=True).click()
+        page.get_by_text("文献对比与创新", exact=True).click()
         page.wait_for_url("**/compare")
         page.locator(".pick input").first.check()
-        page.get_by_text("已选 1 篇",exact=False).wait_for()
-        assert page.get_by_text("开始对比",exact=True).is_disabled()
+        page.get_by_text("已选 1 篇", exact=False).wait_for()
+        assert page.get_by_text("开始对比", exact=True).is_disabled()
         page.locator(".research textarea").first.fill("比较两篇论文的方法")
-        page.locator(".research input:not([type=checkbox])").first.fill("方法，是否开源")
+        page.locator(".research input:not([type=checkbox])").first.fill(
+            "方法，是否开源"
+        )
         page.get_by_text("对比维度 · 2 / 12").wait_for()
         page.get_by_text("← 课题论文").click()
         page.get_by_label("退出", exact=True).click()
@@ -91,16 +99,32 @@ def run(api):
 
 if __name__ == "__main__":
     tmp = Path(tempfile.mkdtemp(prefix="thesis-browser-"))
-    env = dict(os.environ, DATABASE_URL="sqlite:///" + (tmp / "browser.db").as_posix(),
-               JWT_SIGNING_KEY=secrets.token_urlsafe(48), FILE_ROOT=str(tmp / "files"))
-    subprocess.run([PYTHON, "-m", "alembic", "upgrade", "head"], cwd=BACKEND, env=env, check=True)
+    env = dict(
+        os.environ,
+        DATABASE_URL="sqlite:///" + (tmp / "browser.db").as_posix(),
+        JWT_SIGNING_KEY=secrets.token_urlsafe(48),
+        FILE_ROOT=str(tmp / "files"),
+    )
+    subprocess.run(
+        [PYTHON, "-m", "alembic", "upgrade", "head"], cwd=BACKEND, env=env, check=True
+    )
     with socket.socket() as probe:
         probe.bind(("127.0.0.1", 0))
         port = probe.getsockname()[1]
     url = f"http://127.0.0.1:{port}"
     process = subprocess.Popen(
-        [PYTHON, "-m", "uvicorn", "app.main:app", "--port", str(port), "--log-level", "warning"],
-        cwd=BACKEND, env=env,
+        [
+            PYTHON,
+            "-m",
+            "uvicorn",
+            "app.main:app",
+            "--port",
+            str(port),
+            "--log-level",
+            "warning",
+        ],
+        cwd=BACKEND,
+        env=env,
     )
     try:
         for _ in range(60):

@@ -69,9 +69,7 @@ def parse_ready(api, auth, path, sent):
 
 
 def summary(api, key, url, pid, **extra):
-    return api.post(
-        url, headers=key, json={"profile_id": pid, "revision": 1, **extra}
-    )
+    return api.post(url, headers=key, json={"profile_id": pid, "revision": 1, **extra})
 
 
 def test_summary_waits_for_parse_without_task_entry(api, paper, monkeypatch):
@@ -305,7 +303,9 @@ def test_delete_paper_cleans_reading_data(api, paper, monkeypatch):
     path = create("reading-delete")
     vid = path.split("/")[1]
     url = f"versions/{vid}/summary"
-    key, pid, _ = setup_model(api, auth, monkeypatch, '{"answer":"总结 [1]","used":[1]}')
+    key, pid, _ = setup_model(
+        api, auth, monkeypatch, '{"answer":"总结 [1]","used":[1]}'
+    )
     parse_ready(api, auth, path, sent)
     queue = queue_pool(monkeypatch)
     done = success(summary(api, key, url, pid))
@@ -409,7 +409,12 @@ def test_selection_ask_uses_only_selection(api, paper, monkeypatch):
     foreign = api.post(
         ask_url,
         headers={**other, "X-Model-Key": "demo-only-private"},
-        json={"profile_id": pid, "revision": 1, "question": "？", "selection": selection},
+        json={
+            "profile_id": pid,
+            "revision": 1,
+            "question": "？",
+            "selection": selection,
+        },
     )
     assert foreign.status_code == 404
     assert api.get("evidence/" + evidence["id"], headers=other).status_code == 404

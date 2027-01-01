@@ -18,7 +18,7 @@ def linked(db, user, project, paper):
 def history(db, user, project):
     return db.scalars(
         sa.select(Job)
-        .where(Job.owner_id == user.id, Job.project_id == project)
+        .where(Job.owner_id == user.id, Job.project_id == project, Job.kind != "write")
         .order_by(Job.created_at.desc())
     ).all()
 

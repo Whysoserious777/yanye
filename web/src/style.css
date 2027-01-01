@@ -927,3 +927,18 @@ button.primary.confirm-delete:hover {
     transition: none !important;
   }
 }
+.writing-portal {
+  display:flex; align-items:center; gap:18px; padding:22px 26px; margin:24px 0;
+  background:linear-gradient(105deg,#104d47,#167263); color:#fff; border-radius:16px;
+  transition: box-shadow 180ms ease;
+}
+.writing-portal:hover {box-shadow:inset 0 0 0 200px rgb(0 35 30 / 12%)}
+.writing-portal > svg {width:30px;height:30px}
+.writing-portal strong {font-size:21px;font-weight:650}
+.writing-portal span {display:block;color:#d7efe9;font-size:14px;margin-top:4px}
+.writing-portal b {display:flex;align-items:center;gap:5px;border-radius:8px;background:white;color:#10594f;margin-left:auto;white-space:nowrap;padding:10px 14px}
+@media(max-width:650px){
+  .writing-portal {flex-wrap:wrap;gap:12px;padding:18px}
+  .writing-portal > svg {display:none}
+  .writing-portal b {margin-left:0}
+}

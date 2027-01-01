@@ -154,7 +154,7 @@ def test_chunks(api):
         SimpleNamespace(ordinal=i, section_path=str(i), text=t)
         for i, t in enumerate([text, "下一节"])
     ]
-    parts = list(chunks("x", rows))
+    parts = list(chunks("x", rows, "section-2000-480-v1"))
     assert parts[0].end_char == 4
     assert "".join(text[c.start_char : c.end_char] for c in parts[:-1]) == text
     assert parts[-1].parent > parts[-2].parent > 1
@@ -293,9 +293,8 @@ def test_auto_index_ready_only(api, paper, vectors):
 def test_retrieval_ask(api, paper, vectors, monkeypatch):
     import json
 
-    from test_reading import setup_model
-
     from app.modules.knowledge import embedding, store, worker
+    from test_reading import setup_model
 
     auth, create, _ = paper
     path = create("rag")
@@ -369,11 +368,10 @@ def test_retrieval_ask(api, paper, vectors, monkeypatch):
 def test_retrieval_offsets_and_context(api, paper, vectors, monkeypatch):
     import json
 
-    from test_reading import setup_model
-
     from app.infrastructure.database.session import Sessions
     from app.modules.knowledge import store, worker
     from app.modules.parsing.model import Paragraph, Run
+    from test_reading import setup_model
 
     auth, create, _ = paper
     path = create("offsets")
@@ -413,3 +411,153 @@ def test_retrieval_offsets_and_context(api, paper, vectors, monkeypatch):
     evidence = result["evidence"][0]
     assert evidence["page_no"] == 2 and evidence["quote"] == "中" * 480
     assert (evidence["start_char"], evidence["end_char"]) == (480, 960)
+
+
+@pytest.mark.parametrize("legacy", [True, False])
+def test_writing_parent_sources(api, paper, vectors, monkeypatch, legacy):
+    from app.infrastructure.database.session import Sessions
+    from app.modules.knowledge import repository, store, worker
+    from app.modules.knowledge.chunks import LEGACY, STRATEGY
+    from app.modules.knowledge.model import IndexRun
+    from app.modules.manuscript import chat_sources, lexical
+    from app.modules.paper.model import CurrentVersion, Paper
+    from app.modules.parsing.model import Paragraph, Run
+
+    auth, create, _ = paper
+    path = create("parents")
+    version = path.split("/")[1]
+    job = success(start(api, auth, path.replace("/parse", "/index"), approve=True))[
+        "id"
+    ]
+    parse()
+    text = "甲" * 480 + "乙" * 480 + "丙" * 480 + "末尾条件" * 27
+    with Sessions.begin() as db:
+        run = db.get(IndexRun, job)
+        assert run.strategy == STRATEGY
+        if legacy:
+            run.strategy = LEGACY
+        rows = (
+            db.query(Paragraph)
+            .join(Run, Run.id == Paragraph.parse_id)
+            .filter(Run.version_id == version)
+            .order_by(Paragraph.ordinal)
+            .all()
+        )
+        rows[0].section_path = rows[1].section_path = "实验"
+        rows[0].page_no = 1
+        rows[1].text = text
+        rows[2].section_path = "结论"
+        p = (
+            db.query(Paper)
+            .join(CurrentVersion, CurrentVersion.paper_id == Paper.id)
+            .filter(CurrentVersion.version_id == version)
+            .one()
+        )
+        p.authors = "作者甲"
+        p.year = 2025
+        p.doi = "10.1234/example"
+        draft = SimpleNamespace(owner_id=p.owner_id, papers=[p.id])
+        title = p.title
+    worker.execute(*worker.claim())
+    with Sessions() as db:
+        assert repository.next_ready(db) is None
+        chosen = [job + ":4", job + ":3"]
+        monkeypatch.setattr(store, "search", lambda *args, **kw: chosen)
+        keys, hits = chat_sources.passages(db, draft, "实验", None)
+        assert keys == chosen[:1] and len(hits) == 1
+        h = hits[0]
+        assert h["text"] == "摘要\n" + text
+        assert h["pages"] == [1, 2] and h["page"] == 2 and h["section"] == "实验"
+        assert (h["title"], h["year"], h["doi"], h["authors"]) == (
+            title,
+            2025,
+            "10.1234/example",
+            "作者甲",
+        )
+        assert chat_sources.passages(db, draft, "实验", keys) == (keys, hits)
+        pieces = repository.context(db, draft.owner_id, version, job, chosen)
+        assert (
+            "".join(
+                p.text[a:b]
+                for p, a, b in sorted(pieces, key=lambda t: (t[0].ordinal, t[1]))
+            )
+            == "摘要" + text
+        )
+        raw = lexical.search(db, {version}, "末尾条件")
+        _, fallback = chat_sources.passages(db, draft, "末尾条件", [raw[0][1]])
+        assert fallback[0]["text"] == text and fallback[0]["title"] == title
+
+
+def test_writing_large_retrieval(api, paper, vectors, monkeypatch):
+    from app.infrastructure.database.session import Sessions
+    from app.modules.knowledge import store, worker
+    from app.modules.knowledge.model import Chunk
+    from app.modules.manuscript import chat_sources
+    from app.modules.paper.model import CurrentVersion
+    from app.modules.parsing.model import Paragraph, Run
+
+    auth, create, _ = paper
+    path = create("wide")
+    version = path.split("/")[1]
+    job = success(start(api, auth, path.replace("/parse", "/index"), approve=True))[
+        "id"
+    ]
+    parse()
+    with Sessions.begin() as db:
+        run = db.query(Run).filter_by(version_id=version).one()
+        current = db.query(CurrentVersion).filter_by(version_id=version).one()
+        draft = SimpleNamespace(owner_id=current.owner_id, papers=[current.paper_id])
+        for i in range(55):
+            db.add(
+                Paragraph(
+                    parse_id=run.id,
+                    ordinal=100 + i,
+                    page_no=i + 1,
+                    section_path=f"背景{i}",
+                    text=f"研究现状{i}" + "文" * 1500,
+                )
+            )
+    worker.execute(*worker.claim())
+    with Sessions() as db:
+        keys = [
+            f"{job}:{c.seq}"
+            for c in db.query(Chunk).filter_by(run_id=job).order_by(Chunk.seq)
+        ]
+
+        def search(*args, limit, **kwargs):
+            return keys[:limit]
+
+        monkeypatch.setattr(store, "search", search)
+        for cap in (10, 20, 50):
+            _, hits = chat_sources.passages(
+                db, draft, "研究现状", None, chapter_limit=cap
+            )
+            assert len({h["parent_id"] for h in hits}) == cap
+            assert all(h["_match"] in h["text"] for h in hits)
+        monkeypatch.setattr(store, "search", lambda *args, **kwargs: [])
+        keys, hits = chat_sources.passages(
+            db, draft, "研究现状", None, chapter_limit=50
+        )
+        assert len(hits) == 50 and all(k.startswith("raw-") for k in keys)
+
+
+def test_balanced_tail_and_budget(api):
+    from app.modules.knowledge.chunks import LEGACY, split
+    from app.modules.manuscript.parent_sources import cost, select_hits
+
+    text = "甲" * 1550
+    assert list(split(text, strategy=LEGACY))[-1] == (1440, 1550)
+    parts = list(split(text))
+    assert parts[-2][1] - parts[-1][0] == 64
+    assert all(240 <= b - a <= 480 for a, b in parts)
+    rows = [{"parent_id": str(i), "text": "字" * 1500} for i in range(8)]
+    keys, hits = select_hits(list(range(8)), rows, initial=True)
+    assert keys == [0, 1] and sum(map(cost, hits)) <= 4000
+    assert (
+        len(
+            select_hits(
+                list(range(8)), [dict(r, text="短") for r in rows], initial=True
+            )[1]
+        )
+        == 5
+    )

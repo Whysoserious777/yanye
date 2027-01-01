@@ -39,7 +39,9 @@ def test_shared_parse(api, paper):
     with ThreadPoolExecutor(2) as pool:
         a, b = pool.map(submit, [key, str(uuid4())])
     assert a != b and submit(key) == a
-    assert success(api.get("papers", headers=auth))["items"][0]["parse_state"] == "queued"
+    assert (
+        success(api.get("papers", headers=auth))["items"][0]["parse_state"] == "queued"
+    )
     success(api.post(f"jobs/{a}/cancel", headers=auth, json={"attempt": 0}))
     from app.infrastructure.database.session import engine
 
@@ -53,7 +55,9 @@ def test_shared_parse(api, paper):
     assert tick()
     result = success(api.get(path, headers=auth))
     brief = success(api.get(path + "?status_only=true", headers=auth))
-    assert success(api.get("papers", headers=auth))["items"][0]["parse_state"] == "ready"
+    assert (
+        success(api.get("papers", headers=auth))["items"][0]["parse_state"] == "ready"
+    )
     assert brief["state"] == "ready" and brief["items"] == []
     assert [p["page_no"] for p in result["items"]] == [1, 2, None]
     assert result["items"][1]["section_path"] == "摘要"

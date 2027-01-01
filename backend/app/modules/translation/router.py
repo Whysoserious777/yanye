@@ -51,7 +51,9 @@ def download(vid: UUID, user: User, db: Db, first: int = 1, last: int | None = N
     return Response(
         pdf.render(
             items,
-            service.original(db, user, vid) if any(r["visuals"] for r in items) else None,
+            service.original(db, user, vid)
+            if any(r["visuals"] for r in items)
+            else None,
         ),
         media_type="application/pdf",
         headers={"Content-Disposition": "attachment; filename=translation.pdf"},

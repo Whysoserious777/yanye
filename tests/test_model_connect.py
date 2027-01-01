@@ -23,13 +23,17 @@ def test_connect(api, monkeypatch):
     assert success(discover())["models"] == ["a", "b"]
     assert calls == ["https://example.org/v1/models"]
     assert not success(api.get("models", headers=auth))["items"]
-    monkeypatch.setattr(gateway.outbound,"request",lambda *a,**kw:b'{"data":[{"id":"fake-key-123"}]}')
+    monkeypatch.setattr(
+        gateway.outbound,
+        "request",
+        lambda *a, **kw: b'{"data":[{"id":"fake-key-123"}]}',
+    )
     bad = discover()
     assert bad.status_code == 502 and "fake-key" not in bad.text
 
     def chat(**kw):
         if kw["profile"].model == "bad":
-            raise gateway.outbound.ExternalError("AUTH_FAILED","认证失败")
+            raise gateway.outbound.ExternalError("AUTH_FAILED", "认证失败")
         return gateway.ChatResult("ok", "stop", 1, 1, 2)
 
     monkeypatch.setattr(gateway, "chat", chat)
@@ -50,7 +54,7 @@ def test_connect(api, monkeypatch):
     assert updated["revision"] == 2 and updated["tested"]
 
 
-def test_catalog_no_redirect(api,monkeypatch):
+def test_catalog_no_redirect(api, monkeypatch):
     import pytest
     from app.infrastructure import http
 
@@ -58,20 +62,26 @@ def test_catalog_no_redirect(api,monkeypatch):
 
     class Mock:
         status = 302
+
         def __init__(self, host, **kw):
             calls.append(host)
+
         def request(self, method, path, data, headers):
             assert method == "GET" and headers["Authorization"] == "Bearer demo"
+
         def getresponse(self):
             return self
+
         def __enter__(self):
             return self
-        def __exit__(self,*args):
+
+        def __exit__(self, *args):
             pass
+
         def close(self):
             pass
 
-    monkeypatch.setattr(http,"PublicConnection",Mock)
+    monkeypatch.setattr(http, "PublicConnection", Mock)
     with pytest.raises(http.ExternalError):
-        http.request("https://example.org/v1/models",100,key="demo")
+        http.request("https://example.org/v1/models", 100, key="demo")
     assert calls == ["example.org"]

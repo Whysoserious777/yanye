@@ -214,6 +214,9 @@ def add_version(paper_id: UUID, user: Account, db: Session, data):
 def delete_paper(paper_id, user, db):
     owner = lock_owner(db, user.id)
     paper = owned(db, owner, Paper, paper_id)
+    from app.modules.manuscript.editor import archive_paper
+
+    archive_paper(db, paper)
     files = repository.remove_paper(db, paper)
     keys = storage.release_unused(db, owner, files)
     db.commit()

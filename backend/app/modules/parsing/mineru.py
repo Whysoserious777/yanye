@@ -132,8 +132,14 @@ def paragraphs(raw):
                 s.strip() for s in captions if isinstance(s, str) and s.strip()
             )
             # 新解析的图注作为普通段落参与翻译，originalCaption 仅旧解析数据使用。
-            if cells or block.get("table_caption") or re.match(
-                r"^(?:table\s+(?:\d+|[IVXLCDM]+)\b|表\s*[一二三四五六七八九十\d]+)", text, re.IGNORECASE
+            if (
+                cells
+                or block.get("table_caption")
+                or re.match(
+                    r"^(?:table\s+(?:\d+|[IVXLCDM]+)\b|表\s*[一二三四五六七八九十\d]+)",
+                    text,
+                    re.IGNORECASE,
+                )
             ):
                 kind = "table"
             labelled = bool(text)

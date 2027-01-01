@@ -4,7 +4,7 @@ from app.modules.paper.model import CurrentVersion
 from app.modules.parsing.model import Paragraph, Run
 from app.modules.task.model import Job
 
-from .chunks import STRATEGY
+from .chunks import SUPPORTED
 from .embedding import DIGEST
 from .model import Chunk, IndexRun
 
@@ -14,7 +14,7 @@ def next_ready(db):
     existing = sa.exists().where(
         IndexRun.version_id == CurrentVersion.version_id,
         IndexRun.model_digest == DIGEST,
-        IndexRun.strategy == STRATEGY,
+        IndexRun.strategy.in_(SUPPORTED),
     )
     return db.execute(
         sa.select(CurrentVersion.owner_id, CurrentVersion.version_id)
@@ -33,7 +33,7 @@ def jobs(owner):
             Job.owner_id == owner,
             Job.kind == "index",
             IndexRun.model_digest == DIGEST,
-            IndexRun.strategy == STRATEGY,
+            IndexRun.strategy.in_(SUPPORTED),
         )
     )
 
@@ -74,7 +74,7 @@ def original(chunk, row):
     return row.text[chunk.start_char : chunk.end_char]
 
 
-def resolve(db, owner, keys):
+def resolve(db, owner, keys, *, limit=5):
     allowed = dict(db.execute(scope(owner)).all())
     targets = {}
     for key in keys:
@@ -88,6 +88,7 @@ def resolve(db, owner, keys):
     for c, p in db.execute(stmt):
         matches[targets[c.run_id, c.seq]] = {
             "version_id": allowed[c.run_id],
+            "parent": c.parent,
             "page_no": p.page_no,
             "section_path": p.section_path,
             "bbox": p.bbox,
@@ -96,7 +97,7 @@ def resolve(db, owner, keys):
             "end_char": c.end_char,
             "text": original(c, p),
         }
-    return [matches[k] for k in keys if k in matches][:5]
+    return [matches[k] for k in keys if k in matches][:limit]
 
 
 def allowed_runs(db, owner):
@@ -143,8 +144,15 @@ def context(db, owner, version, run, keys):
     context_rank = len(hits)
     for chunk, paragraph in rows:
         group = groups[chunk.parent]
-        rank = priority.get(chunk.seq, context_rank)
         start = chunk.start_char
+        rank = priority.get(chunk.seq, context_rank)
+        if group and group[-1][0].ordinal == paragraph.ordinal and group[-1][2] > start:
+            # 重叠区优先归给直接命中的切片，避免阅读问答重复发送。
+            prev, a, b, r = group[-1]
+            if rank < r:
+                group[-1] = (prev, a, start, r)
+            else:
+                start = b
         if (
             group
             and group[-1][0].ordinal == paragraph.ordinal

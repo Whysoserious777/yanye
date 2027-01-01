@@ -15,12 +15,15 @@ UNKNOWN = {"OUTCOME_UNKNOWN", "INTERRUPTED"}
 def view(job):
     tr = job.translation if job.kind in ("translate", "excerpt") else None
     total = tr.last - tr.first + 1 if tr else 3
+    if job.kind == "write":
+        total = job.research["total"]
     if job.kind == "compare":
         total = len(job.research["papers"]) + 1
     return {
         "id": job.id,
         "kind": job.kind,
         "project_id": job.project_id,
+        **({"manuscript_id": job.research["draft"]} if job.kind == "write" else {}),
         "scenario": job.scenario,
         "state": job.state,
         "created_at": job.created_at.replace(tzinfo=UTC)
@@ -35,7 +38,7 @@ def view(job):
         "error_code": job.error_code,
         "wait_reason": job.wait_reason,
         "cancel_reason": job.cancel_reason,
-        "risk": job.error_code in UNKNOWN,
+        "risk": job.error_code in UNKNOWN or job.cancel_reason in ("inflight", "admin_inflight"),
     }
 
 
@@ -78,12 +81,14 @@ def detail(db, user, job_id):
     )
 
 
-def decide(db, user, job_id, action, data):
+def decide(db, user, job_id, action, data, *, administrative=False):
     job = owned(db, user, Job, job_id)
 
     def conflict():
         fail(409, "JOB_CHANGED", "任务状态已变化，请刷新后操作")
 
+    if job.kind == "write" and action in ("retry", "continue"):
+        fail(409, "WRITE_APPROVAL", "请在写作工作台核对章节后继续")
     if job.kind in ("compare", "refine") and action in ("retry", "continue"):
         fail(409, "RESEARCH_APPROVAL", "请在课题页重新预览并授权")
 
@@ -106,6 +111,11 @@ def decide(db, user, job_id, action, data):
         values.update(
             state="cancelled", lease_until=None, wait_reason=None, cancel_reason="user"
         )
+        if job.kind == "write" and job.state == "running":
+            values["cancel_reason"] = "inflight"
+        if administrative:
+            values["cancel_reason"] = "admin_inflight" if values["cancel_reason"] == "inflight" else "admin"
+            values["unread"] = True
         step = "cancelled"
     else:
         if job.state != ("waiting" if action == "continue" else "failed"):

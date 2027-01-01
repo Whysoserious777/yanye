@@ -18,6 +18,8 @@ def test_research(api, paper, monkeypatch):
     summaries = []
 
     def answer(prompt):
+        if "撰写可编辑大纲" in prompt:
+            return '{"chapters":[{"title":"引言","focus":"研究问题"},{"title":"方法","focus":"验证假设"}]}'
         if "逐维度" in prompt:
             return '{"items":[{"dimension":"方法","value":"方法一","ref":1}]}'
         if "综合对比" in prompt:
@@ -151,6 +153,42 @@ def test_research(api, paper, monkeypatch):
     assert sum("根据质疑修订一次" in x for x in calls) == 1
     assert history()[0]["result"]["proposal"] == "方案B"
     success(api.put(f"ideas/{rid}/choice", headers=auth, json={"version": "original"}))
+    choices = success(api.get(f"projects/{project}/writing-results", headers=auth))
+    assert {jid, rid, idea["id"]} <= {item["id"] for item in choices}
+    assert next(item["text"] for item in choices if item["id"] == rid) == "方案B"
+    body = {"title": "写作", "kind": "empirical", "language": "zh", "research": [rid]}
+    draft = success(
+        api.post(f"projects/{project}/manuscripts", headers=auth, json=body)
+    )
+    assert draft["research"] == [rid]
+    assert next(i["role"] for i in choices if i["id"] == jid) == "comparison"
+    assert next(i["role"] for i in choices if i["id"] == rid) == "direction"
+    url = f"projects/{project}/manuscripts"
+    duplicate = {**body, "research": [rid, idea["id"]]}
+    assert api.post(url, headers=auth, json=duplicate).status_code == 422
+    combined = {**body, "research": [rid, jid]}
+    combined_draft = success(api.post(url, headers=auth, json=combined))
+    assert combined_draft["research"] == [rid, jid]
+    preview = "manuscripts/" + draft["id"] + "/outline/preview"
+    headers = {**auth, "If-Match": "1"}
+    for item, expected in [(draft, []), (combined_draft, ["共同点"])]:
+        endpoint = "manuscripts/" + item["id"] + "/outline"
+        token = success(api.post(endpoint + "/preview", headers=headers))
+        payload = {"preview_id": token["preview_id"], "confirmed": True}
+        success(api.post(endpoint, headers={**key, "If-Match": "1"}, json=payload))
+        context = json.loads(calls[-1].split("\n")[-1])
+        assert context["direction"]["text"] == "方案B"
+        assert [c["text"] for c in context["comparisons"]] == expected
+    headers["If-Match"] = "2"
+    success(api.post(preview, headers=headers))
+    success(api.put(f"ideas/{rid}/choice", headers=auth, json={"version": "revision"}))
+    assert api.post(preview, headers=headers).status_code == 409
+    success(api.put(f"ideas/{rid}/choice", headers=auth, json={"version": "original"}))
+    another = success(api.post("projects", headers=auth, json={"title": "其他"}))["id"]
+    assert (
+        api.post(f"projects/{another}/manuscripts", headers=auth, json=body).status_code
+        == 422
+    )
     other = signup(api, "researchother")
     assert api.get(f"projects/{project}/research", headers=other).status_code == 404
 

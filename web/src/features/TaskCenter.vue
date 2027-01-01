@@ -24,6 +24,7 @@ const states = {
   succeeded: "已完成",
 }
 type Job = {
+  manuscript_id?: string
   project_id?: string
   id: string
   version_id?: string
@@ -31,6 +32,7 @@ type Job = {
   scenario: keyof typeof scenarios
   attempt: number
   state: keyof typeof states
+  cancel_reason?: string
   unread: boolean
   risk: boolean
   error_code: string | null
@@ -237,7 +239,7 @@ async function perform(job?: Job, action = "") {
           <span
             ><strong
               ><i v-if="job.unread" aria-label="未读" />{{
-                job.kind === "compare" ? "文献对比 · " + job.scenario
+                job.kind === "write" ? "正文生成 · " + (String(job.scenario)==="auto"?"全自动":"逐章确认") : job.kind === "compare" ? "文献对比 · " + job.scenario
                 : job.kind === "refine" ? "创新探索 · " + job.scenario
                 : job.kind === "translate"
                   ? "全文翻译 · " + job.scenario
@@ -254,16 +256,16 @@ async function perform(job?: Job, action = "") {
           >
         </button>
         <div class="meter">
-          <span :class="job.state">{{ states[job.state] }}</span><progress
+          <span :class="job.state">{{ job.cancel_reason?.startsWith('admin') ? '管理员已取消' : states[job.state] }}</span><progress
             :value="job.completed"
             :max="job.total"
             aria-label="任务进度"
           />{{ job.completed }} / {{ job.total }}
         </div>
         <div class="controls actions">
-          <button v-if="job.project_id" @click="$router.push('/projects/'+job.project_id+'/compare?job='+job.id)">查看结果</button>
+          <button v-if="job.project_id" @click="$router.push('/projects/'+job.project_id+(job.kind==='write'?'/writing?draft='+job.manuscript_id:'/compare?job='+job.id))">查看结果</button>
           <button
-            v-if="job.state === 'waiting' && job.kind !== 'refine'"
+            v-if="job.state === 'waiting' && job.kind !== 'refine' && job.kind !== 'write'"
             :disabled="busy"
             @click="perform(job, 'continue')"
           >
@@ -315,7 +317,7 @@ async function perform(job?: Job, action = "") {
         <ol>
           <li v-for="step in detail.steps" :key="step.index">
             {{
-              job.kind === "compare" ? (step.index === job.total-1 ? "综合结论" : "论文 "+(step.index+1)) :
+              job.kind === "write" ? "第 "+(step.index+1)+" 章" : job.kind === "compare" ? (step.index === job.total-1 ? "综合结论" : "论文 "+(step.index+1)) :
               job.kind === "refine" ? ["相似研究","AI 创新性评估","优化研究方案"][step.index] :
               (job.kind === "index"
                 ? ["解析原文", "整理原文片段", "检查检索结果"]

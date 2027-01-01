@@ -1,6 +1,7 @@
 from sqlalchemy import select
 
 from app.infrastructure.database.base import now
+from app.modules.manuscript.model import Material
 from app.modules.paper.model import CurrentVersion, Paper, PaperVersion
 from app.modules.storage.model import FileObject, PendingRemoval
 
@@ -23,12 +24,29 @@ def list_files(db, user, page, view):
         .correlate(FileObject)
         .scalar_subquery()
     )
+    first_material = (
+        select(Material.id)
+        .where(Material.file_id == FileObject.id)
+        .order_by(Material.created_at, Material.id)
+        .limit(1)
+        .correlate(FileObject)
+        .scalar_subquery()
+    )
     stmt = (
-        select(FileObject, PaperVersion, Paper.title, CurrentVersion.version_id)
+        select(
+            FileObject,
+            PaperVersion,
+            Paper.title,
+            CurrentVersion.version_id,
+            Material.id,
+            Material.name,
+            Material.project_id,
+        )
         .select_from(FileObject)
-        .join(PaperVersion, PaperVersion.id == first_version)
-        .join(Paper, Paper.id == PaperVersion.paper_id)
-        .join(CurrentVersion, CurrentVersion.paper_id == Paper.id)
+        .outerjoin(PaperVersion, PaperVersion.id == first_version)
+        .outerjoin(Paper, Paper.id == PaperVersion.paper_id)
+        .outerjoin(CurrentVersion, CurrentVersion.paper_id == Paper.id)
+        .outerjoin(Material, Material.id == first_material)
         .where(FileObject.owner_id == user.id)
         .order_by(FileObject.created_at.desc(), FileObject.id)
     )
@@ -41,6 +59,7 @@ def release_unused(db, owner, ids):
         select(FileObject).where(
             FileObject.owner_id == owner.id,
             FileObject.id.in_(ids),
+            ~select(Material.id).where(Material.file_id == FileObject.id).exists(),
             ~select(PaperVersion.id)
             .where(PaperVersion.file_id == FileObject.id)
             .exists(),

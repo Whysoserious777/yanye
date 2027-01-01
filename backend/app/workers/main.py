@@ -5,6 +5,7 @@ from concurrent.futures import ThreadPoolExecutor
 from app.infrastructure.database.session import Sessions, check_database
 from app.modules.knowledge import worker as knowledge
 from app.modules.knowledge.service import enqueue_ready
+from app.modules.manuscript.repository import recover_writing
 from app.modules.parsing.worker import tick
 from app.modules.reading.repository import recover as recover_reading
 from app.modules.research.repository import recover as recover_research
@@ -29,6 +30,7 @@ def main():
                     recover(db)
                     recover_reading(db)
                     recover_research(db)
+                    recover_writing(db)
             tick()
             if pending is None or pending.done():
                 if pending:

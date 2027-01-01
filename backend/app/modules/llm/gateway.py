@@ -62,12 +62,27 @@ def list_models(provider, base_url, key):
     return sorted(ids)
 
 
-def chat(*, profile, api_key, messages, max_tokens, translation=False, timeout=None):
+def chat(
+    *,
+    profile,
+    api_key,
+    messages,
+    max_tokens,
+    translation=False,
+    timeout=None,
+    on_text=None,
+):
     adapter = get_provider(profile.provider)
     url = adapter.endpoint(profile.base_url)
     payload = adapter.payload(profile.model, messages, max_tokens)
     if translation:
         timeout = 600
+    if on_text:
+        from .streaming import stream_chat
+
+        if profile.provider in ("openai", "deepseek"):
+            payload["stream_options"] = {"include_usage": True}
+        return stream_chat(url, payload, api_key, timeout, on_text)
     raw = outbound.request(
         url,
         2_000_000,

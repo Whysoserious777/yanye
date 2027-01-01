@@ -37,6 +37,7 @@ import { lockAll, publicLink, host, type Saved } from "../app/models"
 import Discover from "./Discover.vue"
 import TaskCenter from "./TaskCenter.vue"
 import Research from "./Research.vue"
+import Writing from "./Writing.vue"
 import ModelSettings from "./ModelSettings.vue"
 import { initDemo } from "../app/demo"
 import Reader from "./Reader.vue"
@@ -425,6 +426,7 @@ const tone = (id: string) =>
         <button v-if="!db.loading" @click="db.reload()">重新加载</button>
       </main>
       <Research v-if="project && db.user && /\/(compare|ideas)$/.test(route.path)" :key="project.id" :project="project" :user="db.user.id" :papers="db.papers.filter(p=>p.project_ids.includes(active))" @open="reader=$event" />
+      <Writing @open="reader=$event" v-else-if="project && db.user && route.path.endsWith('/writing')" :key="project.id" :project="project" :papers="db.papers.filter(p=>p.project_ids.includes(active))" />
       <main v-else-if="!section">
         <section class="heading">
           <h1>
@@ -457,6 +459,11 @@ const tone = (id: string) =>
           这里汇集了你上传的 PDF、收藏的题录和从检索结果保存的论文。PDF 解析完成后会自动加入全文检索。
         </p>
         <p v-if="project?.goal" class="mt-3">{{ project.goal }}</p>
+        <router-link v-if="project && !db.demo" class="writing-portal" :to="'/projects/'+project.id+'/writing'">
+          <PenLine />
+          <div><strong>文稿与材料</strong><span>选择研究方向，整理研究材料，生成与编辑大纲</span></div>
+          <b>进入写作台 <ChevronRight /></b>
+        </router-link>
         <section v-if="!active && recent.length && !query" class="recent">
           <button class="subhead" @click="shelf = !shelf">
             <Clock3 />最近阅读<ChevronDown :class="{ rotate: !shelf }" />
@@ -654,7 +661,7 @@ const tone = (id: string) =>
         </p>
         <template v-else>
           <p class="mt-3 leading-6">
-            这篇论文将从个人库和所有关联课题中永久删除，课题本身会保留。
+            这篇论文将从个人库和所有关联课题中永久删除，课题本身会保留。已有文稿保留题录与引用编号，写作助手将无法再检索该论文原文。若引用它的文稿还有章节未写完，删除后该文稿将无法继续生成，只能编辑或导出已完成内容。
           </p>
           <p v-if="deleting.current_version_id" class="mt-2 leading-6">
             解析与翻译任务、解析结果和译文会一并删除。若没有其他论文共用这份 PDF，原件也会删除。

@@ -12,7 +12,7 @@ from app.modules.user.model import Account
 
 from . import embedding, store
 from . import repository as repo
-from .chunks import STRATEGY, chunks
+from .chunks import SUPPORTED, chunks
 from .model import Chunk, IndexRun, PendingRemoval
 
 
@@ -49,7 +49,7 @@ def claim():
         if not job:
             return
         run = db.get(IndexRun, job.id)
-        if run.model_digest != embedding.DIGEST or run.strategy != STRATEGY:
+        if run.model_digest != embedding.DIGEST or run.strategy not in SUPPORTED:
             fail(db, job, "MODEL_CHANGED")
             return
         if not run.total:
@@ -59,7 +59,7 @@ def claim():
                 .where(Run.version_id == run.version_id, Run.state == "ready")
                 .order_by(Paragraph.ordinal)
             )
-            parts = list(chunks(job.id, rows))
+            parts = list(chunks(job.id, rows, run.strategy))
             if not parts:
                 fail(db, job, "NO_TEXT")
                 return

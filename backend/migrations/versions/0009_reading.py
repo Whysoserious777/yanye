@@ -37,9 +37,7 @@ def upgrade():
         sa.Column("updated_at", sa.DateTime(timezone=True), nullable=False),
     )
     op.create_index("ix_short_operation_owner_id", "short_operation", ["owner_id"])
-    op.create_index(
-        "ix_short_operation_version_id", "short_operation", ["version_id"]
-    )
+    op.create_index("ix_short_operation_version_id", "short_operation", ["version_id"])
     op.create_index("ix_short_operation_parse_id", "short_operation", ["parse_id"])
     op.create_index(
         "ix_short_operation_active", "short_operation", ["version_id", "kind", "state"]

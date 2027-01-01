@@ -31,7 +31,9 @@ def isolated_schema():
         or url.username != "thesis_app"
         or url.query
     ):
-        pytest.fail("仅允许本机或指定虚拟机的 thesis_app 连接到 thesis_assistant，且连接不含其他选项。")
+        pytest.fail(
+            "仅允许本机或指定虚拟机的 thesis_app 连接到 thesis_assistant，且连接不含其他选项。"
+        )
     schema = "test_stage1_" + secrets.token_hex(10)
     url = url.update_query_dict({"options": f"-csearch_path={schema}"})
     engine = create_engine(url)
@@ -56,7 +58,9 @@ def test_database(root):
     value = os.getenv("TEST_DATABASE_URL")
     if os.getenv("TEST_PG_SCHEMA") == "1":
         if value:
-            pytest.fail("TEST_DATABASE_URL 和 TEST_PG_SCHEMA 两种验收模式不能同时启用。")
+            pytest.fail(
+                "TEST_DATABASE_URL 和 TEST_PG_SCHEMA 两种验收模式不能同时启用。"
+            )
         return isolated_schema()
     if not value:
         return f"sqlite:///{(root / 'test.db').as_posix()}"

@@ -168,7 +168,9 @@ def test_translation_pdf_pages():
     from app.modules.translation.pdf import markup, render
 
     assert markup("A<sup>1</sup><img/>") == "A<sup>1</sup>&lt;img/&gt;"
-    rows = [{"text": "你好<sub>2</sub>", "page": i, "heading": False} for i in [1, 1, 2]]
+    rows = [
+        {"text": "你好<sub>2</sub>", "page": i, "heading": False} for i in [1, 1, 2]
+    ]
     assert len(re.findall(rb"/Type\s*/Page\b", render(rows))) == 2
     rows[0]["text"] = "中文" * 3000
     assert len(re.findall(rb"/Type\s*/Page\b", render(rows))) > 2
@@ -261,7 +263,7 @@ def test_figures_and_bibliography(api, paper, monkeypatch):
             "type": "image",
             "image_caption": ["Table 1. Accuracy"],
             "table_body": '<table><tr><th colspan="2">A &amp; B</th></tr>'
-            '<tr><td>1</td><td>2</td></tr></table>',
+            "<tr><td>1</td><td>2</td></tr></table>",
         },
         {"type": "text", "text": "References", "text_level": 1},
         {"type": "list", "sub_type": "ref_text", "list_items": ["[1] Unchanged Works"]},
@@ -299,7 +301,12 @@ def test_figures_and_bibliography(api, paper, monkeypatch):
     ]
     table = items[1]["visuals"][0]
     assert table["kind"] == "table"
-    assert table["cells"][0][0] == {"text": "A & B", "header": True, "colspan": 2, "rowspan": 1}
+    assert table["cells"][0][0] == {
+        "text": "A & B",
+        "header": True,
+        "colspan": 2,
+        "rowspan": 1,
+    }
     assert table["cells"][1][1]["text"] == "2"
     assert api.get(url + "/visuals/0", headers=auth).content.startswith(b"\xff\xd8")
     assert (

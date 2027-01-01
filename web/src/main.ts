@@ -5,6 +5,7 @@ import Library from "./features/Library.vue"
 import Auth from "./features/Auth.vue"
 import "element-plus/es/components/dialog/style/css"
 import "element-plus/es/components/message/style/css"
+import "element-plus/es/components/message-box/style/css"
 import "./style.css"
 
 const router = createRouter({
@@ -26,6 +27,7 @@ const router = createRouter({
     { path: "/library", component: Library },
     { path: "/projects/:id", component: Library },
     { path: "/projects/:id/compare", component: Library },
+    { path: "/projects/:id/writing", component: Library },
     { path: "/projects/:id/ideas", component: Library },
     { path: "/:pathMatch(.*)*", redirect: "/" },
   ],

@@ -125,12 +125,15 @@ export async function saveKey(user: string, p: Profile, secret: string) {
   available.value.add(id)
 }
 
+type Stream = { signal: AbortSignal; partial: (text: string) => void }
 export async function withModel<T>(
   user: string,
   p: Profile,
   path: string,
   payload: unknown,
   timeoutMs = 90000,
+  version?: number,
+  stream?: Stream,
 ): Promise<T> {
   const id = binding(user, p)
   const session = sessionStorage.getItem("session")
@@ -150,7 +153,7 @@ export async function withModel<T>(
   }
   if (!session || session !== sessionStorage.getItem("session"))
     throw new Error("登录状态已变化，请重试")
-  return requestModel<T>(key, path, payload, "POST", timeoutMs)
+  return requestModel<T>(key, path, payload, "POST", timeoutMs, version, stream)
 }
 
 export async function requestModel<T>(
@@ -159,6 +162,8 @@ export async function requestModel<T>(
   payload: unknown,
   method = "POST",
   timeoutMs = 90000,
+  version?: number,
+  stream?: Stream,
 ): Promise<T> {
   if (!crypto.subtle) throw new Error("请通过 HTTPS 或 localhost 访问")
   if (!/^[!-~]+$/.test(key) || key.length > 4096)
@@ -172,11 +177,15 @@ export async function requestModel<T>(
       method,
       redirect: "error",
       cache: "no-store",
-      signal: AbortSignal.timeout(timeoutMs),
+      signal: stream
+        ? AbortSignal.any([stream.signal, AbortSignal.timeout(timeoutMs)])
+        : AbortSignal.timeout(timeoutMs),
       headers: {
         "Content-Type": "application/json",
         Authorization: "Bearer " + sessionStorage.getItem("session"),
         "X-Model-Key": key,
+        ...(stream ? { Accept: "application/x-ndjson" } : {}),
+        ...(version === undefined ? {} : { "If-Match": String(version) }),
       },
       body: JSON.stringify(payload),
     })
@@ -190,6 +199,30 @@ export async function requestModel<T>(
     sessionStorage.setItem("session", "")
     location.replace("/login")
     throw new Error("请重新登录")
+  }
+  if (
+    stream &&
+    response.ok &&
+    response.body &&
+    response.headers.get("content-type")?.includes("application/x-ndjson")
+  ) {
+    const reader = response.body
+      .pipeThrough(new TextDecoderStream())
+      .getReader()
+    let buffer = ""
+    while (true) {
+      const { done, value } = await reader.read()
+      if (done) throw new Error("回复中断，请检查历史对话与模型用量")
+      buffer += value
+      const lines = buffer.split("\n")
+      buffer = lines.pop()!
+      for (const line of lines) {
+        const event = JSON.parse(line)
+        if (event.error) throw new Error(event.error)
+        if (event.result) return event.result
+        if (event.partial) stream.partial(event.partial)
+      }
+    }
   }
   const body = await response.json().catch(() => null)
   if (!response.ok || !body) {

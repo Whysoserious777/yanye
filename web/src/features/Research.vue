@@ -111,6 +111,14 @@ const current = computed(() =>
   comparisons.value.find((j) => j.id === selected.value),
 )
 const data = computed(() => current.value?.result)
+function showComparison(id: string) {
+  selected.value = id
+  creating.value = false
+  error.value = ""
+  document
+    .querySelector(".research .workspace")
+    ?.scrollIntoView({ block: "start" })
+}
 const covered = computed(
   () => data.value?.papers.filter((p) => p.cells).length || 0,
 )
@@ -289,307 +297,424 @@ async function choose(job: Job, version: string) {
       <router-link :to="'/projects/' + project.id">← 课题论文</router-link
       ><button @click="load()">刷新</button>
     </div>
-    <div class="bar">
-      <h1>文献对比与创新</h1>
-      <button class="primary" @click="creating = true">新建对比</button>
-    </div>
-    <p v-if="error" role="alert">{{ error }}</p>
-    <section v-if="creating">
-      <h2>研究问题</h2>
-      <textarea
-        v-model="question"
-        maxlength="500"
-        placeholder="这些方法在不同数据规模下的表现有何差异？"
-      />
-      <h2>对比维度 · {{ fields.length }} / 12</h2>
-      <input v-model="dimensions" placeholder="用逗号分隔，可增减字段" />
-      <h2>课题全文 · 已选 {{ versions.length }} 篇</h2>
-      <p v-if="!papers.length">请先在课题中关联论文并补充全文。</p>
-      <div class="pick">
-        <label v-for="p in papers" :key="p.id"
-          ><input
-            type="checkbox"
-            v-model="versions"
-            :disabled="!p.current_version_id"
-            :value="p.current_version_id"
-          />{{ p.title }}
-          <small>{{
-            !p.current_version_id
-              ? "待补全文"
-              : p.parse_state === "ready"
-                ? "已解析"
-                : "按需解析"
-          }}</small></label
-        >
-      </div>
-      <p v-if="versions.length > 20" role="alert">
-        已选 {{ versions.length }} 篇，请至少取消选择
-        {{ versions.length - 20 }} 篇
-      </p>
-      <p v-else-if="versions.length < 2">
-        请选择 2～20 篇全文。单篇可在阅读器中总结。
-      </p>
-      <div class="bar">
-        <button v-if="current" @click="creating = false">收起</button
-        ><button
-          class="primary"
-          :disabled="
-            busy ||
-            !question.trim() ||
-            !fields.length ||
-            fields.length > 12 ||
-            versions.length < 2 ||
-            versions.length > 20
-          "
-          @click="submit('compare')"
-        >
-          开始对比
+    <div class="workspace">
+      <div class="history" role="navigation" aria-label="历史对比">
+        <button class="primary" :disabled="busy" @click="creating = true">
+          ＋ 新建对比
         </button>
-      </div>
-    </section>
-    <template v-if="current && data">
-      <select v-model="selected" aria-label="历史对比">
-        <option v-for="j in comparisons" :key="j.id" :value="j.id">
-          {{ new Date(j.created_at).toLocaleString() }} ·
-          {{ j.result.question }}
-        </option>
-      </select>
-      <section>
-        <h2>{{ data.question }}</h2>
-        <p>
-          {{ labels[current.state] }} · 已抽取 {{ covered }} /
-          {{ data.papers.length }} 篇 {{ current.error_code }}
-        </p>
-        <div class="scroll">
-          <table>
-            <thead>
-              <tr>
-                <th>论文</th>
-                <th v-for="d in data.dimensions" :key="d">{{ d }}</th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr v-for="row in data.papers" :key="row.id">
-                <th>{{ row.title }} · V{{ row.version }}</th>
-                <template v-if="row.cells"
-                  ><td v-for="d in data.dimensions" :key="d">
-                    <span v-if="!row.cells[d].length">原文未找到说明</span>
-                    <details v-for="e in row.cells[d]" :key="e.paragraph">
-                      <summary>
-                        {{ e.value }}
-                        <b
-                          >[{{ references.findIndex((r) => r.e === e) + 1 }}]</b
-                        >
-                      </summary>
-                      <p>{{ e.quote }}</p>
-                      <button :disabled="!e.page" @click="open(row, e)">
-                        {{
-                          e.page
-                            ? "原文第 " + e.page + " 页 · 段落 " + e.paragraph
-                            : "无法定位原页"
-                        }}
-                      </button>
-                    </details>
-                  </td></template
-                >
-                <td v-else :colspan="data.dimensions.length">
-                  {{ row.error || "等待抽取" }}
-                  <button
-                    v-if="['failed', 'partial_success'].includes(current.state)"
-                    :disabled="busy"
-                    @click="submit('papers', { versions: [row.id] })"
-                  >
-                    仅重试此篇
-                  </button>
-                </td>
-              </tr>
-            </tbody>
-          </table>
+        <h2>历史对比 · {{ comparisons.length }}</h2>
+        <p v-if="!comparisons.length">对比记录会保存在这里。</p>
+        <div class="records">
+          <button
+            v-for="j in comparisons"
+            :key="j.id"
+            :disabled="busy"
+            :aria-current="!creating && selected === j.id ? 'true' : undefined"
+            :title="j.result.question"
+            @click="showComparison(j.id)"
+          >
+            <span>{{ j.result.question }}</span>
+            <small
+              >{{
+                new Date(j.created_at).toLocaleString("zh-CN", {
+                  month: "numeric",
+                  day: "numeric",
+                  hour: "2-digit",
+                  minute: "2-digit",
+                })
+              }}
+              · {{ j.result.papers.length }} 篇 · {{ labels[j.state] }}</small
+            >
+          </button>
         </div>
-        <p v-if="covered < 2">至少两篇抽取成功后才能生成综合结论。</p>
-        <h2 v-if="data.summary">综合结论 · 覆盖 {{ data.coverage }} 篇</h2>
-        <p v-for="s in data.summary" :key="s.text">
-          {{ s.text }}
-          <button
-            v-for="n in s.refs"
-            :key="n"
-            @click="open(references[n - 1].row, references[n - 1].e)"
-          >
-            [{{ n }}]
-          </button>
-        </p>
-        <button
-          v-if="data.summary_error && current.state === 'failed'"
-          :disabled="busy"
-          @click="submit('summary')"
-        >
-          仅重试汇总
-        </button>
-      </section>
-      <section v-if="data.summary">
-        <h2>创新探索</h2>
-        <input
-          v-model="focus"
-          :placeholder="'研究问题（默认沿用） ' + data.question"
-          maxlength="500"
-        />
-        <textarea
-          v-model="conditions"
-          placeholder="可选，补充时间、算力、数据条件"
-          maxlength="1000"
-        />
-        <button
-          class="primary"
-          :disabled="
-            busy || !['partial_success', 'succeeded'].includes(current.state)
-          "
-          @click="
-            submit('ideas', { question: focus || data.question, conditions })
-          "
-        >
-          {{ busy ? "处理中…" : "生成待验证假设" }}
-        </button>
-        <p>
-          查找相似研究不消耗模型 Token。查看结果后，可按需进行 AI
-          创新性评估和方案优化。
-        </p>
-      </section>
-      <section v-for="(idea, i) in data.ideas" :key="idea.id">
-        <h2>方向 {{ i + 1 }} · {{ idea.hypothesis }}</h2>
-        <p>{{ idea.question }} {{ idea.conditions }}</p>
-        <p>
-          文献依据
-          <button
-            v-for="n in idea.refs"
-            :key="n"
-            @click="open(references[n - 1].row, references[n - 1].e)"
-          >
-            [{{ n }}]
-          </button>
-        </p>
-        <template v-if="!idea.job">
+      </div>
+      <div class="content">
+        <h1>文献对比与创新</h1>
+        <p v-if="error" role="alert">{{ error }}</p>
+        <section v-if="creating">
+          <h2>研究问题</h2>
           <textarea
-            rows="6"
-            v-model="edits[idea.id].proposal"
-            maxlength="3000"
+            v-model="question"
+            maxlength="500"
+            placeholder="这些方法在不同数据规模下的表现有何差异？"
           />
-          <input
-            v-model="edits[idea.id].query"
-            aria-label="检索词"
-            maxlength="240"
-          />
+          <h2>对比维度 · {{ fields.length }} / 12</h2>
+          <input v-model="dimensions" placeholder="用逗号分隔，可增减字段" />
+          <h2>课题全文 · 已选 {{ versions.length }} 篇</h2>
+          <p v-if="!papers.length">请先在课题中关联论文并补充全文。</p>
+          <div class="pick">
+            <label v-for="p in papers" :key="p.id"
+              ><input
+                type="checkbox"
+                v-model="versions"
+                :disabled="!p.current_version_id"
+                :value="p.current_version_id"
+              />{{ p.title }}
+              <small>{{
+                !p.current_version_id
+                  ? "待补全文"
+                  : p.parse_state === "ready"
+                    ? "已解析"
+                    : "按需解析"
+              }}</small></label
+            >
+          </div>
+          <p v-if="versions.length > 20" role="alert">
+            已选 {{ versions.length }} 篇，请至少取消选择
+            {{ versions.length - 20 }} 篇
+          </p>
+          <p v-else-if="versions.length < 2">
+            请选择 2～20 篇全文。单篇可在阅读器中总结。
+          </p>
           <div class="bar">
-            <small>尚未检索 · 仅发送检索词，不调用模型</small
+            <button v-if="current" @click="creating = false">收起</button
             ><button
               class="primary"
-              :disabled="busy"
-              @click="submit('refine', { idea_id: idea.id, ...edits[idea.id] })"
+              :disabled="
+                busy ||
+                !question.trim() ||
+                !fields.length ||
+                fields.length > 12 ||
+                versions.length < 2 ||
+                versions.length > 20
+              "
+              @click="submit('compare')"
             >
-              查找相似研究
+              开始对比
             </button>
           </div>
-        </template>
-        <template
-          v-for="j in jobs.filter((x) => x.id === idea.job)"
-          :key="j.id"
-        >
-          <p>
-            {{ labels[j.state] }} · {{ j.result.query }} · OpenAlex / arXiv ·
-            最多 10 篇
-          </p>
-          <div class="columns">
-            <article>
-              <h3>原案</h3>
-              {{ j.result.proposal }}
-            </article>
-            <article v-if="j.result.critique">
-              <h3>AI 创新性评估</h3>
-              {{ j.result.critique || "等待评估" }}
-            </article>
-            <article v-if="j.result.revision">
-              <h3>优化方案</h3>
-              {{ j.result.revision || "等待修订" }}
-            </article>
-          </div>
-          <template v-if="j.result.search">
-            <p v-for="s in j.result.search.statuses" :key="s.source">
-              {{ s.source }} ·
-              {{ s.status === "ok" ? "检索成功" : "来源不可用" }}
+        </section>
+        <template v-else-if="current && data">
+          <section>
+            <h2>{{ data.question }}</h2>
+            <p>
+              {{ labels[current.state] }} · 已抽取 {{ covered }} /
+              {{ data.papers.length }} 篇 {{ current.error_code }}
             </p>
-            <p v-if="j.result.search.statuses.every((s) => s.status !== 'ok')">
-              检索失败，已暂停评估。
-            </p>
-            <p v-else-if="!j.result.search.items.length">
-              本次检索范围内未找到匹配，缺少相似文献证据。
-            </p>
-            <div v-for="(h, k) in j.result.search.items" :key="k" class="hit">
-              [{{ k + 1 }}] {{ h.source }} · {{ h.year || "年份未知" }} ·
-              {{ h.abstract ? "摘要" : "题录" }} ·
-              <a
-                v-if="publicLink(h.link)"
-                :href="publicLink(h.link)"
-                target="_blank"
-                rel="noopener noreferrer"
-                >{{ h.title }} ↗</a
-              ><span v-else>{{ h.title }}</span>
-              <details v-if="h.abstract">
-                <summary>查看摘要</summary>
-                <p>{{ h.abstract }}</p>
-              </details>
+            <div class="scroll">
+              <table>
+                <thead>
+                  <tr>
+                    <th>论文</th>
+                    <th v-for="d in data.dimensions" :key="d">{{ d }}</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr v-for="row in data.papers" :key="row.id">
+                    <th>{{ row.title }} · V{{ row.version }}</th>
+                    <template v-if="row.cells"
+                      ><td v-for="d in data.dimensions" :key="d">
+                        <span v-if="!row.cells[d].length">原文未找到说明</span>
+                        <details v-for="e in row.cells[d]" :key="e.paragraph">
+                          <summary>
+                            {{ e.value }}
+                            <b
+                              >[{{
+                                references.findIndex((r) => r.e === e) + 1
+                              }}]</b
+                            >
+                          </summary>
+                          <p>{{ e.quote }}</p>
+                          <button :disabled="!e.page" @click="open(row, e)">
+                            {{
+                              e.page
+                                ? "原文第 " +
+                                  e.page +
+                                  " 页 · 段落 " +
+                                  e.paragraph
+                                : "无法定位原页"
+                            }}
+                          </button>
+                        </details>
+                      </td></template
+                    >
+                    <td v-else :colspan="data.dimensions.length">
+                      {{ row.error || "等待抽取" }}
+                      <button
+                        v-if="
+                          ['failed', 'partial_success'].includes(current.state)
+                        "
+                        :disabled="busy"
+                        @click="submit('papers', { versions: [row.id] })"
+                      >
+                        仅重试此篇
+                      </button>
+                    </td>
+                  </tr>
+                </tbody>
+              </table>
             </div>
-          </template>
-          <div
-            v-if="['waiting', 'failed', 'cancelled'].includes(j.state)"
-            class="bar"
-          >
-            <small>{{
-              j.error_code || "下一步可选，调用模型前会按当前材料估算用量。"
-            }}</small>
+            <p v-if="covered < 2">至少两篇抽取成功后才能生成综合结论。</p>
+            <h2 v-if="data.summary">综合结论 · 覆盖 {{ data.coverage }} 篇</h2>
+            <p v-for="s in data.summary" :key="s.text">
+              {{ s.text }}
+              <button
+                v-for="n in s.refs"
+                :key="n"
+                @click="open(references[n - 1].row, references[n - 1].e)"
+              >
+                [{{ n }}]
+              </button>
+            </p>
             <button
-              v-if="!j.result.search?.statuses.some((s) => s.status === 'ok')"
+              v-if="data.summary_error && current.state === 'failed'"
               :disabled="busy"
-              @click="submit('resume', { source: j.id })"
+              @click="submit('summary')"
             >
-              重新检索 · 不消耗模型 Token
+              仅重试汇总
             </button>
+          </section>
+          <section v-if="data.summary">
+            <h2>创新探索</h2>
+            <input
+              v-model="focus"
+              :placeholder="'研究问题（默认沿用） ' + data.question"
+              maxlength="500"
+            />
+            <textarea
+              v-model="conditions"
+              placeholder="可选，补充时间、算力、数据条件"
+              maxlength="1000"
+            />
             <button
-              v-else-if="!j.result.critique"
               class="primary"
-              :disabled="busy"
-              @click="submit('critique', { source: j.id })"
+              :disabled="
+                busy ||
+                !['partial_success', 'succeeded'].includes(current.state)
+              "
+              @click="
+                submit('ideas', {
+                  question: focus || data.question,
+                  conditions,
+                })
+              "
             >
-              AI 创新性评估
+              {{ busy ? "处理中…" : "生成待验证假设" }}
             </button>
-            <button
-              v-else
-              class="primary"
-              :disabled="busy"
-              @click="submit('revision', { source: j.id })"
+            <p>
+              查找相似研究不消耗模型 Token。查看结果后，可按需进行 AI
+              创新性评估和方案优化。
+            </p>
+          </section>
+          <section v-for="(idea, i) in data.ideas" :key="idea.id">
+            <h2>方向 {{ i + 1 }} · {{ idea.hypothesis }}</h2>
+            <p>{{ idea.question }} {{ idea.conditions }}</p>
+            <p>
+              文献依据
+              <button
+                v-for="n in idea.refs"
+                :key="n"
+                @click="open(references[n - 1].row, references[n - 1].e)"
+              >
+                [{{ n }}]
+              </button>
+            </p>
+            <template v-if="!idea.job">
+              <textarea
+                rows="6"
+                v-model="edits[idea.id].proposal"
+                maxlength="3000"
+              />
+              <input
+                v-model="edits[idea.id].query"
+                aria-label="检索词"
+                maxlength="240"
+              />
+              <div class="bar">
+                <small>尚未检索 · 仅发送检索词，不调用模型</small
+                ><button
+                  class="primary"
+                  :disabled="busy"
+                  @click="
+                    submit('refine', { idea_id: idea.id, ...edits[idea.id] })
+                  "
+                >
+                  查找相似研究
+                </button>
+              </div>
+            </template>
+            <template
+              v-for="j in jobs.filter((x) => x.id === idea.job)"
+              :key="j.id"
             >
-              优化研究方案
-            </button>
-          </div>
-          <div v-if="j.state === 'succeeded'" class="bar">
-            <button
-              v-for="v in ['original', 'revision']"
-              :key="v"
-              @click="choose(j, v)"
-            >
-              {{ j.result.choice === v ? "已采用" : "采用"
-              }}{{ v === "original" ? "原案" : "优化方案" }}
-            </button>
-          </div>
+              <p>
+                {{ labels[j.state] }} · {{ j.result.query }} · OpenAlex / arXiv
+                · 最多 10 篇
+              </p>
+              <div class="columns">
+                <article>
+                  <h3>原案</h3>
+                  {{ j.result.proposal }}
+                </article>
+                <article v-if="j.result.critique">
+                  <h3>AI 创新性评估</h3>
+                  {{ j.result.critique || "等待评估" }}
+                </article>
+                <article v-if="j.result.revision">
+                  <h3>优化方案</h3>
+                  {{ j.result.revision || "等待修订" }}
+                </article>
+              </div>
+              <template v-if="j.result.search">
+                <p v-for="s in j.result.search.statuses" :key="s.source">
+                  {{ s.source }} ·
+                  {{ s.status === "ok" ? "检索成功" : "来源不可用" }}
+                </p>
+                <p
+                  v-if="
+                    j.result.search.statuses.every((s) => s.status !== 'ok')
+                  "
+                >
+                  检索失败，已暂停评估。
+                </p>
+                <p v-else-if="!j.result.search.items.length">
+                  本次检索范围内未找到匹配，缺少相似文献证据。
+                </p>
+                <div
+                  v-for="(h, k) in j.result.search.items"
+                  :key="k"
+                  class="hit"
+                >
+                  [{{ k + 1 }}] {{ h.source }} · {{ h.year || "年份未知" }} ·
+                  {{ h.abstract ? "摘要" : "题录" }} ·
+                  <a
+                    v-if="publicLink(h.link)"
+                    :href="publicLink(h.link)"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    >{{ h.title }} ↗</a
+                  ><span v-else>{{ h.title }}</span>
+                  <details v-if="h.abstract">
+                    <summary>查看摘要</summary>
+                    <p>{{ h.abstract }}</p>
+                  </details>
+                </div>
+              </template>
+              <div
+                v-if="['waiting', 'failed', 'cancelled'].includes(j.state)"
+                class="bar"
+              >
+                <small>{{
+                  j.error_code || "下一步可选，调用模型前会按当前材料估算用量。"
+                }}</small>
+                <button
+                  v-if="
+                    !j.result.search?.statuses.some((s) => s.status === 'ok')
+                  "
+                  :disabled="busy"
+                  @click="submit('resume', { source: j.id })"
+                >
+                  重新检索 · 不消耗模型 Token
+                </button>
+                <button
+                  v-else-if="!j.result.critique"
+                  class="primary"
+                  :disabled="busy"
+                  @click="submit('critique', { source: j.id })"
+                >
+                  AI 创新性评估
+                </button>
+                <button
+                  v-else
+                  class="primary"
+                  :disabled="busy"
+                  @click="submit('revision', { source: j.id })"
+                >
+                  优化研究方案
+                </button>
+              </div>
+              <div v-if="j.state === 'succeeded'" class="bar">
+                <button
+                  v-for="v in ['original', 'revision']"
+                  :key="v"
+                  @click="choose(j, v)"
+                >
+                  {{ j.result.choice === v ? "已采用" : "采用"
+                  }}{{ v === "original" ? "原案" : "优化方案" }}
+                </button>
+              </div>
+            </template>
+          </section>
         </template>
-      </section>
-    </template>
+      </div>
+    </div>
   </main>
 </template>
 <style scoped>
 .research {
-  max-width: 1240px;
+  max-width: 1520px;
   margin: auto;
   width: 100%;
   overflow-wrap: anywhere;
+}
+.workspace {
+  display: grid;
+  grid-template-columns: 240px minmax(0, 1fr);
+  gap: 28px;
+  scroll-margin-top: 18px;
+}
+.history {
+  align-self: start;
+  position: sticky;
+  top: 16px;
+  min-width: 0;
+}
+.history .primary {
+  width: 100%;
+}
+.history h2 {
+  font-size: 14px;
+  color: #59716c;
+  margin: 22px 8px 10px;
+}
+.records {
+  overflow: auto;
+  max-height: calc(100dvh - 180px);
+}
+.records button {
+  display: block;
+  width: 100%;
+  text-align: left;
+  padding: 12px;
+  border-radius: 9px;
+  color: #304642;
+  line-height: 1.5;
+  margin-bottom: 4px;
+}
+.records span {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.records small {
+  display: block;
+  font-size: 12px;
+  font-weight: 400;
+  margin: 5px 0 0;
+}
+.records button:hover {
+  background: #f0f6f4;
+}
+.records [aria-current="true"] {
+  background: #dff1ec;
+  color: #095b50;
+  box-shadow: inset 3px 0 #16766b;
+}
+@media (max-width: 850px) {
+  .workspace {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 14px;
+  }
+  .history {
+    position: static;
+  }
+  .records {
+    max-height: 155px;
+  }
+  .history h2 {
+    margin: 10px 0 4px;
+  }
 }
 .bar,
 .pick label {

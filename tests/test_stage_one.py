@@ -74,13 +74,25 @@ def test_password_bounds(api, length):
     )
     valid = length in (8, 16)
     assert result.status_code == (201 if valid else 422)
-    login = api.post("auth/login", json={"username": f"bounds{length}", "password": password})
+    login = api.post(
+        "auth/login", json={"username": f"bounds{length}", "password": password}
+    )
     assert login.status_code == (200 if valid else 422)
     auth = signup(api, f"changebounds{length}")
-    body = {"old_password": PASSWORD, "new_password": password, "confirm_password": password}
+    body = {
+        "old_password": PASSWORD,
+        "new_password": password,
+        "confirm_password": password,
+    }
     if not valid:
-        invalid_old = {"old_password": password, "new_password": PASSWORD, "confirm_password": PASSWORD}
-        assert api.post("me/password", headers=auth, json=invalid_old).status_code == 422
+        invalid_old = {
+            "old_password": password,
+            "new_password": PASSWORD,
+            "confirm_password": PASSWORD,
+        }
+        assert (
+            api.post("me/password", headers=auth, json=invalid_old).status_code == 422
+        )
     changed = api.post("me/password", headers=auth, json=body)
     assert changed.is_success if valid else changed.status_code == 422
 
@@ -177,19 +189,31 @@ def test_single_full_text(api):
         success(api.patch(f"papers/{pid}", headers=auth, json={"year": 2024}))["year"]
         == 2024
     )
-    first = success(api.post(
-        f"papers/{pid}/versions", headers=auth,
-        data={"year": 2020, "authors": "Jane", "venue": "Research", "abstract": "Summary"},
-        files={"file": ("first.pdf", pdf("first"), "application/pdf")},
-    ))
+    first = success(
+        api.post(
+            f"papers/{pid}/versions",
+            headers=auth,
+            data={
+                "year": 2020,
+                "authors": "Jane",
+                "venue": "Research",
+                "abstract": "Summary",
+            },
+            files={"file": ("first.pdf", pdf("first"), "application/pdf")},
+        )
+    )
     assert first["year"] == 2024 and first["authors"] == "Jane"
     assert first["venue"] == "Research" and first["abstract"] == "Summary"
     assert success(upload(api, auth, pdf("first")))["id"] == pid
     for tag in ("first", "second"):
         assert upload(api, auth, pdf(tag), pid).status_code == 409
     assert api.get(f"papers/{pid}/versions", headers=auth).status_code == 405
-    conflict = api.post("papers", headers=auth, data=metadata,
-                        files={"file": ("second.pdf", pdf("second"), "application/pdf")})
+    conflict = api.post(
+        "papers",
+        headers=auth,
+        data=metadata,
+        files={"file": ("second.pdf", pdf("second"), "application/pdf")},
+    )
     assert conflict.status_code == 409
     assert used(api, auth) == len(pdf("first"))
     result = api.get(f"versions/{first['current_version_id']}/file", headers=auth)

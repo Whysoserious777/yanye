@@ -1,5 +1,6 @@
 import hashlib
 import json
+import re
 from datetime import timedelta
 from time import monotonic
 from typing import Literal
@@ -93,7 +94,9 @@ def discover(data, key):
 
 def verify_draft(db, user, fields, key):
     if key:
-        if len(key) >= 4 and any(key in fields[k] for k in ("name", "model", "base_url")):
+        if len(key) >= 4 and any(
+            key in fields[k] for k in ("name", "model", "base_url")
+        ):
             fail(422, "INVALID_PROFILE", "请勿将 API Key 填入配置资料")
         draft = ModelProfile(owner_id=user.id, **fields)
         db.commit()
@@ -159,7 +162,30 @@ def remove(pid: UUID, revision: int, user: Account, db: Session):
     return {"ok": True}
 
 
-def invoke(db, profile, operation, key, prompt, maximum, count=0):
+def decode_writing(content, operation):
+    """兼容字符串内换行和对象后的说明，格式损坏时只保留完整回复。"""
+    try:
+        result, _ = json.JSONDecoder(strict=False).raw_decode(content)
+        return result
+    except json.JSONDecodeError:
+        if operation != "writing_chat" or not content.startswith("{"):
+            raise
+        # 单独解析首个完整字符串，后续卡片即使有语法错误也不影响文字。
+        start = re.match(r'^\{\s*"reply"\s*:\s*', content)
+        if not start:
+            raise
+        reply, end = json.JSONDecoder(strict=False).raw_decode(content, start.end())
+        if content[end:].lstrip()[:1] not in ("", ",", "}"):
+            raise
+        if not isinstance(reply, str) or not reply.strip():
+            raise
+        return {
+            "reply": reply[:7900]
+            + "\n\n建议格式不完整，仅保留文字回复。请让助手重新整理建议。"
+        }
+
+
+def invoke(db, profile, operation, key, prompt, maximum, count=0, on_text=None):
     start = monotonic()
     status = "ok"
     tokens = None
@@ -169,17 +195,44 @@ def invoke(db, profile, operation, key, prompt, maximum, count=0):
             api_key=key,
             messages=[{"role": "user", "content": prompt}],
             max_tokens=maximum,
-            **({"translation":True} if operation=="translate" else {}),
-            **({"timeout": 180} if operation in ("summary", "ask", "compare", "ideas", "critique", "refine") else {}),
+            **({"on_text": on_text} if on_text else {}),
+            **({"translation": True} if operation == "translate" else {}),
+            **(
+                {"timeout": 180}
+                if operation
+                in (
+                    "summary",
+                    "ask",
+                    "compare",
+                    "ideas",
+                    "critique",
+                    "refine",
+                    "outline",
+                    "writing_chat",
+                    "write",
+                )
+                else {}
+            ),
         )
         tokens = response.total_tokens
         if response.finish_reason == "length":
             status = "OUTPUT_TRUNCATED"
             if operation == "translate":
-                gateway.check_echo(response.content,key)
+                gateway.check_echo(response.content, key)
                 return response.content, True
+            if operation in ("outline", "writing_chat", "write"):
+                fail(
+                    502,
+                    status,
+                    "模型回复达到输出上限，未写入文稿。请精简要求或分章讨论",
+                )
             fail(502, status, "模型输出达到上限，请尝试支持短回答的非思考模型")
         content = response.content
+        if operation == "assistant":
+            gateway.check_echo(content, key)
+            if not content.strip() or "\x00" in content or len(content) > 30000:
+                raise ValueError
+            return content.strip()
         if operation == "translate":
             gateway.check_echo(content, key)
             if not content.strip() or "\x00" in content:
@@ -195,7 +248,18 @@ def invoke(db, profile, operation, key, prompt, maximum, count=0):
             .removesuffix("```")
             .strip()
         )
-        result = json.loads(content)
+        if operation in ("writing_chat", "outline", "write"):
+            try:
+                result = decode_writing(content, operation)
+            except json.JSONDecodeError:
+                status = "INVALID_WRITING_JSON"
+                fail(
+                    502,
+                    status,
+                    "模型未返回完整的写作内容，请重发或简化要求，文稿未改动",
+                )
+        else:
+            result = json.loads(content)
         # 先解码 JSON，避免转义字符掩盖密钥。
         gateway.check_echo(result, key)
         return validate_result(operation, result, count)
@@ -340,7 +404,15 @@ def execute(
 
 def validate_result(kind, output, count):
     try:
-        if kind in ("compare", "ideas", "critique", "refine") and isinstance(output, dict):
+        if kind in (
+            "compare",
+            "ideas",
+            "critique",
+            "refine",
+            "outline",
+            "writing_chat",
+            "write",
+        ) and isinstance(output, dict):
             return output
         if kind == "expand":
             return Query.model_validate(output).model_dump(
