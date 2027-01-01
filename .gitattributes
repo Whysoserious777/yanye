@@ -1,1 +1,2 @@
+# 跨平台兼容 · 部署脚本统一使用 LF 换行
 deploy/*.sh text eol=lf
